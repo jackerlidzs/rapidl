@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: rapiddl
+    runtime: node
+    plan: starter            # gói trả phí, bắt buộc nếu dùng disk
+    region: singapore
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+
+    # Ổ đĩa bền vững: dữ liệu ngoài mountPath sẽ mất sau mỗi lần deploy/restart
+    disk:
+      name: rapiddl-data
+      mountPath: /var/data
+      sizeGB: 20
+
+    envVars:
+      # Sửa lỗi build: better-sqlite3 11.10.0 không build được trên Node 26
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+
+      - key: DOWNLOAD_DIR
+        value: /var/data/downloads
+      - key: LOG_DIR
+        value: /var/data/logs
+      # KIỂM TRA: tên biến này phải khớp với src/db/database.js
+      - key: DB_PATH
+        value: /var/data/rapiddl.db
+
+      # sync: false = nhập giá trị trên Dashboard, không lưu trong Git
+      - key: TURNSTILE_SITE_KEY
+        sync: false
+      - key: TURNSTILE_SECRET_KEY   # kiểm tra tên trong src/utils/turnstile.js
+        sync: false
+
+      # Thêm các biến còn lại trong file .env của bạn (JWT, SMTP, PayOS, Firecrawl...)
+      # theo đúng tên mà code đang dùng, ví dụ:
+      # - key: TEN_BIEN_BI_MAT
+      #   sync: false
