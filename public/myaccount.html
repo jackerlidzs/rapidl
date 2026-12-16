@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RapidDL — My Account</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0f;--sf:rgba(18,18,30,.7);--sf2:#12121e;--sf3:#1a1a2a;--bd:rgba(255,255,255,.06);--bd2:rgba(255,255,255,.1);--tx:#e8e8ed;--tx2:#9d9db0;--tx3:#7a7a90;--ac:#3b82f6;--ac2:#93c5fd;--acg:linear-gradient(135deg,#3b82f6,#60a5fa,#93c5fd);--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--r:12px}
+body{font-family:'Sora',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;-webkit-font-smoothing:antialiased}
+body::before{content:'';position:fixed;inset:0;background:radial-gradient(ellipse 80% 60% at 20% 10%,rgba(59,130,246,.07) 0%,transparent 60%);pointer-events:none}
+a{color:var(--ac2);text-decoration:none}
+.app{position:relative;z-index:1;max-width:800px;margin:0 auto;padding:0 20px 40px}
+
+/* Header */
+.header{display:flex;align-items:center;justify-content:space-between;padding:14px 0 12px;border-bottom:1px solid var(--bd);margin-bottom:20px}
+.logo{display:flex;align-items:center;gap:10px}
+.logo svg{width:26px;height:26px;color:#facc15;filter:drop-shadow(0 0 10px rgba(250,204,21,.5))}
+.logo h1{font-size:1.35rem;font-weight:700;background:var(--acg);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.back-btn{padding:7px 16px;background:rgba(255,255,255,.04);border:1px solid var(--bd);border-radius:var(--r);color:var(--tx2);font-size:.82rem;display:flex;align-items:center;gap:6px;transition:.15s}
+.back-btn:hover{background:rgba(255,255,255,.08);color:var(--tx)}
+
+/* Tabs */
+.tabs{display:flex;gap:0;border-bottom:1px solid var(--bd);margin-bottom:24px}
+.tab{padding:12px 20px;font-size:.88rem;font-weight:500;color:var(--tx3);cursor:pointer;border-bottom:2px solid transparent;transition:.2s;background:none;border-top:none;border-left:none;border-right:none;font-family:'Sora',sans-serif}
+.tab.active{color:var(--ac2);border-bottom-color:var(--ac)}
+.tab:hover{color:var(--tx)}
+
+/* Pages */
+.page{display:none}.page.active{display:block;animation:fadeIn .2s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* Cards */
+.card{background:var(--sf);backdrop-filter:blur(16px);border:1px solid var(--bd);border-radius:16px;padding:20px;margin-bottom:16px}
+.card h3{font-size:1rem;font-weight:600;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:.78rem;color:var(--tx2);margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px}
+.field-val{padding:10px 14px;background:rgba(255,255,255,.04);border:1px solid var(--bd);border-radius:10px;font-size:.88rem;color:var(--tx);font-family:'JetBrains Mono',monospace}
+.field input{width:100%;padding:10px 14px;background:rgba(255,255,255,.04);border:1px solid var(--bd);border-radius:10px;color:var(--tx);font-family:'Sora',sans-serif;font-size:.88rem;outline:none;transition:.2s}
+.field input:focus{border-color:rgba(59,130,246,.5);box-shadow:0 0 0 3px rgba(59,130,246,.1)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border:none;border-radius:var(--r);font-family:'Sora',sans-serif;font-size:.85rem;font-weight:500;cursor:pointer;transition:.15s}
+.btn:active{transform:scale(.97)}
+.btn-primary{background:var(--acg);color:#fff;box-shadow:0 0 20px rgba(59,130,246,.25)}
+.btn-primary:hover{box-shadow:0 0 30px rgba(59,130,246,.4)}
+.btn-primary:disabled{opacity:.5;cursor:not-allowed}
+.btn-ghost{background:transparent;color:var(--tx2);border:1px solid var(--bd)}
+.btn-ghost:hover{background:rgba(255,255,255,.04)}
+.btn-row{display:flex;gap:10px;margin-top:10px}
+
+/* Role badge */
+.role-badge{display:inline-flex;padding:4px 12px;border-radius:20px;font-size:.72rem;font-weight:600;text-transform:uppercase}
+.role-free{background:rgba(100,116,139,.15);color:#94a3b8}
+.role-credits{background:rgba(34,197,94,.12);color:var(--green)}
+.role-vip{background:rgba(245,158,11,.12);color:var(--amber)}
+.role-pro{background:rgba(59,130,246,.12);color:var(--ac2)}
+.role-admin{background:rgba(59,130,246,.2);color:var(--ac2)}
+
+/* Billing */
+.plan-card{background:rgba(255,255,255,.02);border:1px solid var(--bd);border-radius:14px;padding:18px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;transition:.15s}
+.plan-card:hover{border-color:var(--bd2)}
+.plan-card.current{border-color:rgba(99,102,241,.3);background:rgba(99,102,241,.04)}
+.plan-name{font-weight:600;font-size:.95rem;margin-bottom:4px}
+.plan-desc{font-size:.78rem;color:var(--tx3)}
+.plan-price{font-family:'JetBrains Mono',monospace;font-size:1.1rem;font-weight:700;color:var(--ac2)}
+.plan-price sub{font-size:.65rem;font-weight:400;color:var(--tx3)}
+
+/* Credits */
+.credits-box{display:flex;align-items:center;gap:20px;padding:16px;background:rgba(34,197,94,.05);border:1px solid rgba(34,197,94,.15);border-radius:14px;margin-bottom:16px}
+.credits-val{font-size:2rem;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--green)}
+.credits-info{flex:1}
+.credits-info div{font-size:.82rem;color:var(--tx2)}
+
+/* History table */
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th{text-align:left;padding:9px 12px;color:var(--tx3);font-weight:500;font-size:.68rem;text-transform:uppercase;letter-spacing:.5px;border-bottom:1px solid var(--bd)}
+td{padding:10px 12px;border-bottom:1px solid rgba(42,42,58,.3);font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+tr:hover td{background:rgba(255,255,255,.015)}
+.col-file{width:45%}.col-size{width:18%}.col-status{width:12%;text-align:center}.col-date{width:25%}
+.mono{font-family:'JetBrains Mono',monospace;font-size:.78rem}
+.s-ok{color:var(--green)}.s-err{color:var(--red)}
+
+/* Footer */
+.footer{margin-top:32px;padding:20px 0 16px;border-top:1px solid var(--bd);text-align:center;font-size:.78rem;color:var(--tx3)}
+.footer-links{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;margin-bottom:8px}
+.footer-links a{color:var(--tx2);text-decoration:none;transition:.15s}
+.footer-links a:hover{color:var(--ac2)}
+.footer-copy{color:var(--tx3);font-size:.72rem}
+
+/* Toast */
+.toast-box{position:fixed;top:20px;right:20px;z-index:2000;display:flex;flex-direction:column;gap:8px}
+.toast{padding:12px 18px;background:var(--sf2);border:1px solid var(--bd2);border-radius:10px;font-size:.84rem;box-shadow:0 8px 30px rgba(0,0,0,.5);animation:toastIn .3s ease,toastOut .3s ease 2.7s forwards;display:flex;align-items:center;gap:8px}
+@keyframes toastIn{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}
+@keyframes toastOut{to{opacity:0;transform:translateX(30px)}}
+.toast.success{border-left:3px solid var(--green);color:var(--green)}
+.toast.error{border-left:3px solid var(--red);color:var(--red)}
+.toast.info{border-left:3px solid var(--ac);color:var(--ac2)}
+
+/* Upgrade banner */
+.upgrade-banner{background:linear-gradient(135deg,rgba(124,58,237,.08),rgba(245,158,11,.08));border:1px solid rgba(124,58,237,.15);border-radius:14px;padding:20px;display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.upgrade-banner .info h4{font-size:.95rem;margin-bottom:4px}
+.upgrade-banner .info p{font-size:.8rem;color:var(--tx2)}
+.upgrade-banner .btn-upgrade{padding:10px 24px;background:linear-gradient(135deg,var(--amber),#d97706);border:none;border-radius:8px;color:#000;font-weight:700;font-size:.85rem;cursor:pointer;font-family:'Sora',sans-serif}
+
+/* API Key */
+.api-key-box{display:flex;gap:8px;align-items:center}
+.api-key-box input{flex:1;font-family:'JetBrains Mono',monospace;font-size:.78rem;padding:10px 14px;background:rgba(255,255,255,.04);border:1px solid var(--bd);border-radius:10px;color:var(--tx);outline:none;transition:.2s;letter-spacing:.5px}
+.api-key-box input:focus{border-color:rgba(99,102,241,.5);box-shadow:0 0 0 3px rgba(99,102,241,.1)}
+.api-key-box input::placeholder{color:var(--tx3)}
+.api-key-box button{padding:8px 14px;font-size:.78rem}
+
+/* Progress bar */
+.progress-bar{height:10px;background:rgba(255,255,255,.06);border-radius:6px;overflow:hidden;margin:6px 0}
+.progress-bar .fill{height:100%;border-radius:6px;transition:width .5s ease;min-width:2px}
+.progress-bar .fill.low{background:linear-gradient(90deg,#22c55e,#4ade80)}
+.progress-bar .fill.med{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+.progress-bar .fill.high{background:linear-gradient(90deg,#ef4444,#f87171)}
+.usage-stats{display:flex;justify-content:space-between;font-size:.78rem;color:var(--tx3);margin-top:3px}
+
+/* Subscription card */
+.sub-card{border:1px solid rgba(59,130,246,.2);border-radius:14px;padding:16px;background:rgba(59,130,246,.04);margin-bottom:4px}
+.sub-card .plan{font-size:1rem;font-weight:700;text-transform:uppercase;color:var(--ac2)}
+.sub-card .expiry{font-size:.82rem;color:var(--tx2);margin-top:4px}
+.sub-card .days-left{font-family:'JetBrains Mono',monospace;font-size:1.5rem;font-weight:700}
+.sub-card .days-left.safe{color:var(--green)}
+.sub-card .days-left.warn{color:var(--amber)}
+.sub-card .days-left.danger{color:var(--red)}
+
+@media(max-width:768px){
+  .tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;gap:0}
+  .tab{white-space:nowrap;flex-shrink:0}
+  table{font-size:.78rem}
+  th,td{padding:8px 10px}
+}
+@media(max-width:600px){
+  .app{padding:0 14px 20px}
+  .header{flex-wrap:wrap;gap:8px}
+  .tabs{gap:0;padding:0}
+  .tab{font-size:.78rem;padding:10px 12px}
+  .card{padding:16px;border-radius:12px}
+  .card h3{font-size:.92rem}
+  .credits-box{flex-direction:column;text-align:center;gap:12px}
+  .plan-card{flex-direction:column;text-align:center;gap:10px}
+  .sub-card>div{flex-direction:column;gap:12px;text-align:center}
+  .api-key-box{flex-direction:column;gap:8px}
+  .api-key-box input{font-size:.78rem}
+  .btn-row{flex-wrap:wrap}
+  .btn-row .btn{width:100%}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      <h1>RapidDL</h1>
+    </div>
+    <a href="/" class="back-btn">← Back to Home</a>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('profile')"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg> Profile</button>
+    <button class="tab" onclick="showTab('billing')"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4H4V6h16v2z"/></svg> Billing</button>
+    <button class="tab" onclick="showTab('history')"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg> History</button>
+    <button class="tab" onclick="showTab('apikey')" id="tabApiKey" style="display:none"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12.65 10A5.99 5.99 0 007 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 005.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg> API Key</button>
+  </div>
+
+  <!-- ══ PROFILE ══ -->
+  <div class="page active" id="p-profile">
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg> Account Info</h3>
+      <div class="field"><label>Username</label><div class="field-val" id="pUsername">—</div></div>
+      <div class="field"><label>Email</label><div class="field-val" id="pEmail">—</div></div>
+      <div class="field"><label>Role</label><span class="role-badge" id="pRole">—</span></div>
+      <div class="field"><label>Member Since</label><div class="field-val" id="pCreated">—</div></div>
+    </div>
+
+    <!-- Subscription Info (only for VIP/PRO) -->
+    <div class="card" id="subCard" style="display:none">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm14 3c0 .55-.45 1-1 1H6c-.55 0-1-.45-1-1v-1h14v1z"/></svg> Active Subscription</h3>
+      <div class="sub-card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div class="plan" id="subPlan">—</div>
+            <div class="expiry" id="subExpiry">Expires: —</div>
+          </div>
+          <div style="text-align:center">
+            <div class="days-left safe" id="subDaysLeft">0</div>
+            <div style="font-size:.7rem;color:var(--tx3)">days left</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bandwidth Usage -->
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg> Bandwidth Usage (Today)</h3>
+      <div class="progress-bar"><div class="fill low" id="bwFill" style="width:0%"></div></div>
+      <div class="usage-stats"><span id="bwUsed">0 B</span><span id="bwLimit">Unlimited</span></div>
+    </div>
+
+    <!-- Daily Quota -->
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg> Link Quota (Today)</h3>
+      <div class="progress-bar"><div class="fill low" id="quotaFill" style="width:0%"></div></div>
+      <div class="usage-stats"><span id="quotaUsed">0 used</span><span id="quotaLimit">Unlimited</span></div>
+    </div>
+
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M12 17a2 2 0 002-2 2 2 0 00-2-2 2 2 0 00-2 2 2 2 0 002 2zm6-9h-1V6a5 5 0 00-10 0v2H6a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V10a2 2 0 00-2-2zM8.9 6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H8.9V6z"/></svg> Change Password</h3>
+      <div class="field"><label>Current Password</label><input type="password" id="pwCurrent" placeholder="Current password"></div>
+      <div class="field"><label>New Password</label><input type="password" id="pwNew" placeholder="New password (min 6 chars)"></div>
+      <div class="field"><label>Confirm Password</label><input type="password" id="pwConfirm" placeholder="Confirm new password"></div>
+      <div class="btn-row"><button class="btn btn-primary" onclick="changePassword()"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 17a2 2 0 002-2 2 2 0 00-2-2 2 2 0 00-2 2 2 2 0 002 2zm6-9h-1V6a5 5 0 00-10 0v2H6a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V10a2 2 0 00-2-2zM8.9 6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H8.9V6z"/></svg> Change Password</button></div>
+    </div>
+  </div>
+
+  <!-- ══ BILLING ══ -->
+  <div class="page" id="p-billing">
+    <div id="upgradeSection"></div>
+
+    <div class="credits-box" id="creditsBox">
+      <div class="credits-val" id="creditsBalance">0</div>
+      <div class="credits-info">
+        <div><strong>Credits Balance</strong></div>
+        <div id="creditsInfo">3 credits/link · 0 links available</div>
+      </div>
+      <button class="btn btn-primary" onclick="topUpCredits()">+ Top Up</button>
+    </div>
+
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M21 16.5c0 .38-.21.71-.53.88l-7.9 4.44c-.16.09-.34.14-.52.14h-.1a.94.94 0 01-.52-.14l-7.9-4.44A1.01 1.01 0 013 16.5v-9c0-.38.21-.71.53-.88l7.9-4.44c.16-.09.34-.14.52-.14h.1c.18 0 .36.05.52.14l7.9 4.44c.32.17.53.5.53.88v9z"/></svg> Available Plans</h3>
+      <div id="plansContainer"></div>
+    </div>
+
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/></svg> Payment History</h3>
+      <table><thead><tr><th>Code</th><th>Type</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+      <tbody id="paymentHistory"></tbody></table>
+    </div>
+  </div>
+
+  <!-- ══ HISTORY ══ -->
+  <div class="page" id="p-history">
+    <div class="card">
+      <h3 style="display:flex;justify-content:space-between;align-items:center"><span><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg> Link History</span> <button class="btn btn-ghost" id="clearHistoryBtn" style="display:none;font-size:.75rem;padding:6px 14px" onclick="clearHistory()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg> Clear</button></h3>
+      <table><thead><tr><th class="col-file">File</th><th class="col-size">Size</th><th class="col-status">Status</th><th class="col-date">Date</th></tr></thead>
+      <tbody id="linkHistory"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg> Credit Transactions</h3>
+      <table><thead><tr><th>Amount</th><th>Type</th><th>Description</th><th>Balance</th><th>Date</th></tr></thead>
+      <tbody id="creditHistory"></tbody></table>
+    </div>
+  </div>
+
+  <!-- ══ API KEY ══ -->
+  <div class="page" id="p-apikey">
+    <div class="card">
+      <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M12.65 10A5.99 5.99 0 007 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 005.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg> API Key</h3>
+      <p style="color:var(--tx2);font-size:.85rem;margin-bottom:14px">Use this key with <code>X-API-Key</code> header for programmatic access.</p>
+      <div class="api-key-box">
+        <input type="text" id="apiKeyVal" readonly placeholder="No API key generated">
+        <button class="btn btn-ghost" onclick="copyApiKey()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg> Copy</button>
+      </div>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn btn-primary" onclick="generateApiKey()"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12.65 10A5.99 5.99 0 007 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 005.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg> Generate New Key</button>
+        <button class="btn btn-ghost" onclick="revokeApiKey()" id="revokeBtn" style="display:none"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg> Revoke</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ FOOTER ═══ -->
+  <footer class="footer">
+    <div class="footer-links">
+      <a href="/">Trang chủ</a>
+      <a href="terms.html">Điều khoản</a>
+      <a href="privacy.html">Bảo mật</a>
+      <a href="contact.html">Liên hệ</a>
+    </div>
+    <div class="footer-copy">&copy; 2026 RapidDL · Premium Link Generator</div>
+  </footer>
+</div>
+
+<div class="toast-box" id="toastBox"></div>
+
+<!-- ═══ CONFIRM MODAL ═══ -->
+<div style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.65);backdrop-filter:blur(8px);align-items:center;justify-content:center" id="confirmModal">
+  <div style="background:var(--card);border:1px solid var(--bd);border-radius:18px;width:100%;max-width:400px;box-shadow:0 24px 80px rgba(0,0,0,.6);animation:fadeUp .3s ease">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 22px 0"><h3 id="confirmTitle" style="font-size:1.05rem;font-weight:600">⚠ Confirm</h3><button onclick="resolveDialog(false)" style="background:none;border:none;color:var(--tx3);font-size:1.3rem;cursor:pointer;padding:4px 8px">&times;</button></div>
+    <div style="padding:20px 22px 22px">
+      <p id="confirmMsg" style="font-size:.88rem;color:var(--tx2);line-height:1.6;margin:0 0 18px"></p>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn btn-ghost" onclick="resolveDialog(false)">Cancel</button>
+        <button class="btn btn-primary" id="confirmOk" onclick="resolveDialog(true)">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+<style>#confirmModal.show{display:flex!important}@keyframes fadeUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}</style>
+
+<script>
+let accessToken = null;
+let currentUser = null;
+
+async function api(method, path, body) {
+  const h = { 'Content-Type': 'application/json' };
+  if (accessToken) h['Authorization'] = 'Bearer ' + accessToken;
+  const opts = { method, headers: h, credentials: 'include' };
+  if (body) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  if (res.status === 503) {
+    try { const d = await res.clone().json(); if (d.error === 'maintenance') { showMaintenanceNotice(d.message); throw new Error('maintenance'); } } catch(e) { if (e.message === 'maintenance') throw e; }
+  }
+  if (res.status === 401 && path !== '/api/auth/refresh') {
+    if (await refreshToken()) { h['Authorization'] = 'Bearer ' + accessToken; opts.headers = h; return (await fetch(path, opts)).json(); }
+    window.location.href = '/'; return {};
+  }
+  return res.json();
+}
+function showMaintenanceNotice(msg) {
+  toast('warn', msg || 'Site is under maintenance. Please check back later.');
+}
+async function refreshToken() {
+  try { const r = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' }); if (r.ok) { accessToken = (await r.json()).accessToken; return true; } } catch {} return false;
+}
+setInterval(refreshToken, 14 * 60 * 1000);
+
+// Init
+document.addEventListener('DOMContentLoaded', async () => {
+  if (!await refreshToken()) { window.location.href = '/'; return; }
+  const me = await api('GET', '/api/auth/me');
+  if (!me.user) { window.location.href = '/'; return; }
+  currentUser = me.user;
+  currentQuota = me.quota;
+  currentSub = me.subscription;
+  currentCredits = me.credits;
+  renderProfile();
+  // Show API Key tab only for admin
+  if (currentUser.role === 'admin') {
+    document.getElementById('tabApiKey').style.display = '';
+  }
+  initFromHash();
+});
+
+// Tabs
+function showTab(name) {
+  history.replaceState(null, '', '#' + name);
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    const pages = ['profile', 'billing', 'history', 'apikey'];
+    t.classList.toggle('active', pages[i] === name);
+  });
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const el = document.getElementById('p-' + name);
+  if (el) el.classList.add('active');
+
+  if (name === 'billing') loadBilling();
+  if (name === 'history') loadHistory();
+  if (name === 'apikey') {
+    if (!currentUser || currentUser.role !== 'admin') { showTab('profile'); return; }
+    document.getElementById('p-apikey').style.display = '';
+    loadApiKey();
+  }
+}
+function initFromHash() {
+  const h = location.hash.replace('#', '');
+  if (['profile', 'billing', 'history', 'apikey'].includes(h)) {
+    if (h === 'apikey' && (!currentUser || currentUser.role !== 'admin')) { showTab('profile'); return; }
+    showTab(h);
+  }
+}
+window.addEventListener('hashchange', initFromHash);
+
+// Profile
+let currentQuota = null, currentSub = null, currentCredits = null;
+function renderProfile() {
+  document.getElementById('pUsername').textContent = currentUser.username;
+  document.getElementById('pEmail').textContent = currentUser.email;
+  const r = document.getElementById('pRole');
+  r.textContent = currentUser.role.toUpperCase();
+  r.className = 'role-badge role-' + currentUser.role;
+  document.getElementById('pCreated').textContent = new Date(currentUser.created_at).toLocaleDateString();
+
+  // Bandwidth usage bar
+  const bwUsed = currentUser.bandwidth_used || 0;
+  const bwLimit = currentUser.bandwidth_limit || 0;
+  document.getElementById('bwUsed').textContent = fmtBytes(bwUsed);
+  document.getElementById('bwLimit').textContent = bwLimit > 0 ? fmtBytes(bwLimit) : 'Unlimited';
+  if (bwLimit > 0) {
+    const pct = Math.min(100, (bwUsed / bwLimit) * 100);
+    const fill = document.getElementById('bwFill');
+    fill.style.width = pct + '%';
+    fill.className = 'fill ' + (pct > 80 ? 'high' : pct > 50 ? 'med' : 'low');
+  } else {
+    document.getElementById('bwFill').style.width = '5%';
+  }
+
+  // Quota bar
+  if (currentQuota) {
+    const used = currentQuota.used || 0;
+    const limit = currentQuota.limit || 0;
+    document.getElementById('quotaUsed').textContent = `${used} used`;
+    document.getElementById('quotaLimit').textContent = limit > 0 ? `${limit} limit` : 'Unlimited';
+    if (limit > 0) {
+      const pct = Math.min(100, (used / limit) * 100);
+      const fill = document.getElementById('quotaFill');
+      fill.style.width = pct + '%';
+      fill.className = 'fill ' + (pct > 80 ? 'high' : pct > 50 ? 'med' : 'low');
+    } else {
+      document.getElementById('quotaFill').style.width = '5%';
+    }
+  }
+
+  // Subscription
+  if (currentSub) {
+    const card = document.getElementById('subCard');
+    card.style.display = '';
+    document.getElementById('subPlan').textContent = currentSub.plan.toUpperCase() + ' Plan';
+    document.getElementById('subExpiry').textContent = 'Expires: ' + new Date(currentSub.expires_at).toLocaleDateString();
+    const dl = document.getElementById('subDaysLeft');
+    dl.textContent = currentSub.days_left;
+    dl.className = 'days-left ' + (currentSub.days_left > 10 ? 'safe' : currentSub.days_left > 3 ? 'warn' : 'danger');
+  }
+}
+
+async function changePassword() {
+  const cur = document.getElementById('pwCurrent').value;
+  const nw = document.getElementById('pwNew').value;
+  const cf = document.getElementById('pwConfirm').value;
+  if (!cur || !nw) { toast('error', 'Fill in all fields'); return; }
+  if (nw.length < 6) { toast('error', 'Min 6 characters'); return; }
+  if (nw !== cf) { toast('error', 'Passwords do not match'); return; }
+  const d = await api('PUT', '/api/auth/me', { current_password: cur, new_password: nw });
+  if (d.success) {
+    toast('success', 'Password changed!');
+    document.getElementById('pwCurrent').value = '';
+    document.getElementById('pwNew').value = '';
+    document.getElementById('pwConfirm').value = '';
+  } else { toast('error', d.error || 'Failed'); }
+}
+
+// Billing
+async function loadBilling() {
+  // Credits
+  const c = await api('GET', '/api/credits/balance');
+  document.getElementById('creditsBalance').textContent = c.balance || 0;
+  document.getElementById('creditsInfo').textContent = `${c.credits_per_link || 3} credits/link · ${c.links_available || 0} links available`;
+
+  // Upgrade banner for free users
+  const sec = document.getElementById('upgradeSection');
+  if (currentUser.role === 'free') {
+    sec.innerHTML = `<div class="upgrade-banner"><div class="info"><h4>⭐ Upgrade to Premium</h4><p>Unlimited links · Proxy & Cloud downloads · Full history</p></div><button class="btn-upgrade" onclick="showTab('billing')">View Plans</button></div>`;
+  } else { sec.innerHTML = ''; }
+
+  // Packages
+  try {
+    const pkgs = await api('GET', '/api/payment/packages');
+    const container = document.getElementById('plansContainer');
+    let html = '';
+
+    if (pkgs.subscriptions) {
+      pkgs.subscriptions.forEach(s => {
+        const isCurrent = currentUser.role === s.type;
+        html += `<div class="plan-card ${isCurrent ? 'current' : ''}">
+          <div><div class="plan-name">${s.type.toUpperCase()} ${isCurrent ? '(Current)' : ''}</div><div class="plan-desc">${s.description}</div></div>
+          <div style="text-align:right"><div class="plan-price">${s.amount.toLocaleString()}đ<sub>/tháng</sub></div>${!isCurrent ? '<button class="btn btn-primary" style="margin-top:8px;font-size:.75rem;padding:6px 14px" onclick="buyPlan(\''+s.id+'\')">Subscribe</button>' : ''}</div>
+        </div>`;
+      });
+    }
+    if (pkgs.credits) {
+      html += '<h3 style="margin:16px 0 10px;font-size:.9rem"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-3px"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg> Credit Packs</h3>';
+      pkgs.credits.forEach(c => {
+        html += `<div class="plan-card"><div><div class="plan-name">${c.label}</div><div class="plan-desc">${c.description}</div></div>
+          <div style="text-align:right"><div class="plan-price">${c.amount.toLocaleString()}đ</div><button class="btn btn-ghost" style="margin-top:8px;font-size:.75rem;padding:6px 14px" onclick="buyPlan('${c.id}')">Buy</button></div></div>`;
+      });
+    }
+    container.innerHTML = html || '<p style="color:var(--tx3)">No plans available</p>';
+  } catch {}
+
+  // Payment history
+  try {
+    const ph = await api('GET', '/api/payment/history');
+    document.getElementById('paymentHistory').innerHTML = (ph.orders || []).map(o =>
+      `<tr><td class="mono">${o.order_code}</td><td>${o.type}</td><td>${o.amount?.toLocaleString()}đ</td><td><span style="color:${o.status === 'paid' ? 'var(--green)' : 'var(--tx3)'}">${o.status}</span></td><td style="color:var(--tx3)">${new Date(o.created_at).toLocaleDateString()}</td></tr>`
+    ).join('') || '<tr><td colspan="5" style="color:var(--tx3);text-align:center;padding:16px">No payments yet</td></tr>';
+  } catch {}
+}
+
+async function buyPlan(packageId) {
+  const d = await api('POST', '/api/payment/create-order', { package_id: packageId });
+  if (d.error) { toast('error', d.error); return; }
+  if (d.checkoutUrl) window.open(d.checkoutUrl, '_blank');
+}
+function topUpCredits() { showTab('billing'); }
+
+// History
+async function loadHistory() {
+  try {
+    const h = await api('GET', '/api/links/history');
+    document.getElementById('linkHistory').innerHTML = (h.history || []).map(r => {
+      const fname = esc(r.filename || '—');
+      const size = r.file_size ? fmtBytes(r.file_size) : '—';
+      return `<tr><td class="mono" title="${fname}">${fname}</td><td>${size}</td><td class="${r.status === 'success' ? 's-ok' : 's-err'}" style="text-align:center">${r.status === 'success' ? '✓' : '✕'}</td><td style="color:var(--tx3)">${new Date(r.created_at).toLocaleString()}</td></tr>`;
+    }).join('') || '<tr><td colspan="4" style="color:var(--tx3);text-align:center;padding:16px">No history</td></tr>';
+    // Show clear button for admin/vip/pro
+    const clearBtn = document.getElementById('clearHistoryBtn');
+    if (clearBtn && ['admin','vip','pro'].includes(currentUser?.role) && (h.history || []).length > 0) {
+      clearBtn.style.display = '';
+    } else if (clearBtn) { clearBtn.style.display = 'none'; }
+  } catch {}
+
+  try {
+    const c = await api('GET', '/api/credits/history');
+    document.getElementById('creditHistory').innerHTML = (c.transactions || []).map(t =>
+      `<tr><td style="color:${t.amount > 0 ? 'var(--green)' : 'var(--red)'};font-weight:600">${t.amount > 0 ? '+' : ''}${t.amount}</td><td>${t.type}</td><td style="color:var(--tx2)">${esc(t.description || '—')}</td><td class="mono">${t.balance_after}</td><td style="color:var(--tx3)">${new Date(t.created_at).toLocaleString()}</td></tr>`
+    ).join('') || '<tr><td colspan="5" style="color:var(--tx3);text-align:center;padding:16px">No transactions</td></tr>';
+  } catch {}
+}
+
+// API Key
+async function loadApiKey() {
+  try {
+    const d = await api('GET', '/api/user/api-key');
+    if (d.key) {
+      document.getElementById('apiKeyVal').value = d.key;
+      document.getElementById('revokeBtn').style.display = '';
+    }
+  } catch {}
+}
+async function generateApiKey() {
+  const d = await api('POST', '/api/user/api-key/regenerate');
+  if (d.key) {
+    document.getElementById('apiKeyVal').value = d.key;
+    document.getElementById('revokeBtn').style.display = '';
+    toast('success', 'API key generated');
+  } else { toast('error', d.error || 'Failed'); }
+}
+async function revokeApiKey() {
+  const ok = await showConfirm('Revoke API Key', 'Your API key will be permanently deleted. Any integrations using this key will stop working.');
+  if (!ok) return;
+  const d = await api('DELETE', '/api/user/api-key');
+  if (d.success) {
+    document.getElementById('apiKeyVal').value = '';
+    document.getElementById('revokeBtn').style.display = 'none';
+    toast('success', 'API key revoked');
+  }
+}
+function copyApiKey() {
+  const v = document.getElementById('apiKeyVal').value;
+  if (!v) { toast('error', 'No key to copy'); return; }
+  navigator.clipboard.writeText(v).then(() => toast('success', 'Copied!')).catch(() => toast('error', 'Copy failed'));
+}
+
+// Clear History
+async function clearHistory() {
+  const ok = await showConfirm('Clear History', 'All your link history will be permanently deleted. This cannot be undone.', { danger: true, okText: 'Clear All' });
+  if (!ok) return;
+  const d = await api('DELETE', '/api/links/history');
+  if (d.success) {
+    toast('success', `Cleared ${d.deleted} entries`);
+    document.getElementById('linkHistory').innerHTML = '<tr><td colspan="4" style="color:var(--tx3);text-align:center;padding:16px">No history</td></tr>';
+    document.getElementById('clearHistoryBtn').style.display = 'none';
+  } else { toast('error', d.error || 'Failed'); }
+}
+
+// Utils
+function toast(type, msg) {
+  const box = document.getElementById('toastBox');
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.textContent = (type === 'success' ? '✓ ' : type === 'error' ? '✕ ' : 'ℹ ') + msg;
+  box.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+function esc(s) { return s ? String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') : ''; }
+function fmtBytes(b) {
+  b = Number(b) || 0;
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
+}
+
+let _dialogResolve = null;
+function resolveDialog(v) {
+  document.getElementById('confirmModal').classList.remove('show');
+  if (_dialogResolve) { _dialogResolve(v); _dialogResolve = null; }
+}
+function showConfirm(title, msg, opts = {}) {
+  return new Promise(resolve => {
+    _dialogResolve = resolve;
+    document.getElementById('confirmTitle').textContent = title || '⚠ Confirm';
+    document.getElementById('confirmMsg').innerHTML = esc(msg).replace(/\n/g, '<br>');
+    const okBtn = document.getElementById('confirmOk');
+    okBtn.textContent = opts.okText || 'Confirm';
+    okBtn.style.background = opts.danger ? 'linear-gradient(135deg,#ef4444,#dc2626)' : '';
+    document.getElementById('confirmModal').classList.add('show');
+  });
+}
+</script>
+</body>
+</html>

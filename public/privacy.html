@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chính sách bảo mật — RapidDL</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="legal-page">
+    <a href="/" class="back">← Quay lại trang chủ</a>
+    <h1>Chính sách bảo mật</h1>
+    <p class="legal-meta">Cập nhật: 29/04/2026</p>
+
+    <h2>1. Thông tin chúng tôi thu thập</h2>
+    <ul>
+      <li><strong>Tài khoản:</strong> username, email, mật khẩu (đã hash bằng bcrypt — chúng tôi không lưu mật khẩu gốc).</li>
+      <li><strong>Sử dụng:</strong> link bạn nhập, file size, thời gian tải — để tính hạn mức và lịch sử của bạn.</li>
+      <li><strong>Kỹ thuật:</strong> địa chỉ IP, User-Agent, fingerprint trình duyệt — để chống lạm dụng và rate-limit.</li>
+      <li><strong>Thanh toán:</strong> mã giao dịch PayOS, không lưu thông tin thẻ/tài khoản ngân hàng.</li>
+    </ul>
+
+    <h2>2. Cách chúng tôi sử dụng thông tin</h2>
+    <ul>
+      <li>Cung cấp dịch vụ chuyển đổi link, theo dõi hạn mức, lịch sử tải.</li>
+      <li>Phát hiện và ngăn chặn gian lận, lạm dụng, hoặc vi phạm điều khoản.</li>
+      <li>Gửi email kích hoạt tài khoản, đặt lại mật khẩu, thông báo gói sắp hết hạn.</li>
+      <li>Cải thiện hiệu suất và tính năng dịch vụ.</li>
+    </ul>
+
+    <h2>3. Chia sẻ thông tin</h2>
+    <p>Chúng tôi <strong>không bán</strong> dữ liệu cá nhân cho bên thứ ba. Dữ liệu chỉ được chia sẻ trong các trường hợp:</p>
+    <ul>
+      <li>Nhà cung cấp thanh toán PayOS (chỉ thông tin giao dịch cần thiết).</li>
+      <li>Khi có yêu cầu pháp lý từ cơ quan có thẩm quyền.</li>
+      <li>Để bảo vệ quyền lợi và an toàn người dùng khác.</li>
+    </ul>
+
+    <h2>4. Cookies & lưu trữ phía client</h2>
+    <p>Chúng tôi sử dụng cookies (HttpOnly) để duy trì phiên đăng nhập (refresh token) và localStorage để lưu access token tạm thời. Không dùng cookies tracking quảng cáo.</p>
+
+    <h2>5. Lưu trữ & xóa dữ liệu</h2>
+    <ul>
+      <li>Tài khoản và lịch sử được giữ trong khi tài khoản còn hoạt động.</li>
+      <li>Bạn có thể yêu cầu xóa tài khoản qua trang liên hệ — chúng tôi sẽ xóa trong vòng 30 ngày.</li>
+      <li>Log truy cập được giữ tối đa 90 ngày để phân tích bảo mật.</li>
+    </ul>
+
+    <h2>6. Quyền của bạn</h2>
+    <ul>
+      <li>Xem và chỉnh sửa thông tin cá nhân tại <a href="myaccount.html" style="color:var(--ac2)">My Account</a>.</li>
+      <li>Yêu cầu xuất dữ liệu hoặc xóa tài khoản qua liên hệ.</li>
+      <li>Đổi mật khẩu bất cứ lúc nào trong My Account → Profile.</li>
+    </ul>
+
+    <h2>7. Bảo mật</h2>
+    <p>Mật khẩu được hash bằng bcrypt (10 rounds). Kết nối được mã hóa qua HTTPS trong môi trường production. Chúng tôi áp dụng rate-limit, blacklist IP, và CAPTCHA để chống tấn công.</p>
+
+    <h2>8. Liên hệ</h2>
+    <p>Câu hỏi về quyền riêng tư xin gửi về <a href="contact.html" style="color:var(--ac2)">trang liên hệ</a>.</p>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-links">
+      <a href="/">Trang chủ</a>
+      <a href="terms.html">Điều khoản</a>
+      <a href="privacy.html">Bảo mật</a>
+      <a href="contact.html">Liên hệ</a>
+      <a href="status.html">Trạng thái</a>
+    </div>
+    <div class="footer-copy">© 2026 RapidDL · Premium Link Generator</div>
+  </footer>
+</body>
+</html>

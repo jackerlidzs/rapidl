@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Xác thực email — RapidDL</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .verify-card{background:var(--sf);border:1px solid var(--bd);border-radius:16px;padding:32px 24px;text-align:center;max-width:480px;margin:48px auto}
+    .verify-icon{width:64px;height:64px;margin:0 auto 16px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+    .verify-icon.ok{background:rgba(34,197,94,.12);color:var(--green)}
+    .verify-icon.err{background:rgba(239,68,68,.12);color:var(--red)}
+    .verify-icon.loading{background:rgba(59,130,246,.12);color:var(--ac2)}
+    .verify-card h1{font-size:1.4rem;margin-bottom:8px;color:var(--tx)}
+    .verify-card p{color:var(--tx2);font-size:.92rem;line-height:1.6;margin-bottom:18px}
+    .verify-card .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 24px;background:var(--acg);border:none;border-radius:10px;color:#fff;font-weight:600;font-size:.88rem;cursor:pointer;text-decoration:none;font-family:'Sora',sans-serif}
+    .spin{animation:spin 1s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="verify-card" id="card">
+      <div class="verify-icon loading" id="icon">
+        <svg class="spin" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-dasharray="60" stroke-dashoffset="20"/></svg>
+      </div>
+      <h1 id="title">Đang xác thực...</h1>
+      <p id="msg">Vui lòng chờ trong giây lát.</p>
+      <a id="action" class="btn" href="/" style="display:none">Về trang chủ</a>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-links">
+      <a href="/">Trang chủ</a>
+      <a href="terms.html">Điều khoản</a>
+      <a href="privacy.html">Bảo mật</a>
+      <a href="contact.html">Liên hệ</a>
+    </div>
+    <div class="footer-copy">&copy; 2026 RapidDL · Premium Link Generator</div>
+  </footer>
+
+  <script>
+    (async function() {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('token');
+      const icon = document.getElementById('icon');
+      const title = document.getElementById('title');
+      const msg = document.getElementById('msg');
+      const action = document.getElementById('action');
+
+      function showResult(ok, h, body, btnText) {
+        icon.className = 'verify-icon ' + (ok ? 'ok' : 'err');
+        icon.innerHTML = ok
+          ? '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>'
+          : '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+        title.textContent = h;
+        msg.textContent = body;
+        action.textContent = btnText;
+        action.style.display = 'inline-flex';
+      }
+
+      if (!token) {
+        showResult(false, 'Liên kết không hợp lệ', 'Không tìm thấy token xác thực trong URL.', 'Về trang chủ');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/auth/verify-email?token=' + encodeURIComponent(token));
+        const data = await res.json();
+        if (res.ok && data.success) {
+          if (data.already_verified) {
+            showResult(true, 'Email đã xác thực', 'Tài khoản của bạn đã được xác thực trước đó.', 'Đăng nhập');
+          } else {
+            showResult(true, 'Xác thực thành công', `Chào mừng ${data.username || ''}! Email của bạn đã được xác thực.`, 'Đăng nhập');
+          }
+          action.href = '/';
+        } else {
+          showResult(false, 'Xác thực thất bại', data.error || 'Liên kết không hợp lệ hoặc đã hết hạn.', 'Về trang chủ');
+        }
+      } catch (e) {
+        showResult(false, 'Lỗi kết nối', 'Không thể kết nối đến server. Vui lòng thử lại sau.', 'Về trang chủ');
+      }
+    })();
+  </script>
+</body>
+</html>

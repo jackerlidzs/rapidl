@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RapidDL — Admin Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+
+<!-- ═══ ADMIN LOGIN SCREEN ═══ -->
+<div id="adminLoginScreen" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:100;background:#07070d;overflow:hidden">
+  <div style="position:absolute;inset:0;background-image:radial-gradient(circle at 30% 20%,rgba(59,130,246,.2) 0%,transparent 45%),radial-gradient(circle at 70% 75%,rgba(96,165,250,.15) 0%,transparent 40%),radial-gradient(circle at 50% 50%,rgba(250,204,21,.06) 0%,transparent 35%);pointer-events:none"></div>
+  <div style="position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.02) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.02) 1px,transparent 1px);background-size:60px 60px;pointer-events:none"></div>
+  <div style="width:100%;max-width:380px;padding:0 20px">
+    <div style="text-align:center;margin-bottom:28px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#facc15" stroke-width="2" width="36" height="36" style="filter:drop-shadow(0 0 12px rgba(250,204,21,.5))"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      <h1 style="font-size:1.5rem;font-weight:700;margin:10px 0 4px;background:linear-gradient(135deg,#3b82f6,#60a5fa,#93c5fd);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent">RapidDL Admin</h1>
+      <p style="color:#7a7a90;font-size:.85rem">Sign in to access the dashboard</p>
+    </div>
+    <div style="background:rgba(18,18,30,.7);border:1px solid rgba(255,255,255,.06);border-radius:16px;padding:24px;backdrop-filter:blur(16px)">
+      <div id="adminLoginError" style="display:none;padding:10px 14px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2);border-radius:10px;color:#ef4444;font-size:.82rem;margin-bottom:14px"></div>
+      <div style="margin-bottom:14px"><label style="display:block;font-size:.73rem;color:#9d9db0;margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px">Username</label><input id="adminUser" type="text" class="m-input" autocomplete="username"></div>
+      <div style="margin-bottom:18px"><label style="display:block;font-size:.73rem;color:#9d9db0;margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px">Password</label><input id="adminPass" type="password" class="m-input" autocomplete="current-password" onkeydown="if(event.key==='Enter')adminLogin()"></div>
+      <button id="adminLoginBtn" onclick="adminLogin()" class="m-submit" style="box-shadow:0 0 20px rgba(59,130,246,.25)">Sign In</button>
+    </div>
+    <div style="text-align:center;margin-top:16px"><a href="/" style="color:#9d9db0;font-size:.82rem;text-decoration:none">← Back to Home</a></div>
+  </div>
+</div>
+<!-- ═══ SIDEBAR ═══ -->
+<aside class="sidebar" id="adminSidebar" style="display:none">
+  <div class="sb-logo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+    <h1>RapidDL</h1>
+  </div>
+
+  <div class="sb-section"><div class="sb-label">Main</div></div>
+  <nav class="sb-nav">
+    <button class="sb-item" data-tip="Get Links" onclick="go('links',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span><span class="label">Get Links</span></button>
+    <button class="sb-item" data-tip="Downloads" onclick="go('downloads',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a1 1 0 011 1v10.586l3.293-3.293a1 1 0 111.414 1.414l-5 5a1 1 0 01-1.414 0l-5-5a1 1 0 111.414-1.414L11 13.586V3a1 1 0 011-1zM5 20a1 1 0 100 2h14a1 1 0 100-2H5z"/></svg></span><span class="label">Downloads</span></button>
+  </nav>
+
+  <div class="sb-section"><div class="sb-label">Admin</div></div>
+  <nav class="sb-nav">
+    <button class="sb-item active" data-tip="Dashboard" onclick="go('dashboard',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8v10H3V3zm0 12h8v6H3v-6zm10-12h8v6h-8V3zm0 8h8v10h-8V11z"/></svg></span><span class="label">Dashboard</span></button>
+    <button class="sb-item" data-tip="Users" onclick="go('users',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></span><span class="label">Users</span></button>
+    <button class="sb-item" data-tip="Providers" onclick="go('accounts',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M4 1h16a2 2 0 012 2v18a2 2 0 01-2 2H4a2 2 0 01-2-2V3a2 2 0 012-2zm1 4v2h14V5H5zm0 4v2h14V9H5zm0 4v2h6v-2H5z"/></svg></span><span class="label">Providers</span></button>
+    <button class="sb-item" data-tip="Payments" onclick="go('payments',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4H4V6h16v2zm0 4H4v-2h16v2z"/></svg></span><span class="label">Payments</span></button>
+    <button class="sb-item" data-tip="Logs" onclick="go('logs',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h8v2H8v-2zm0-8h3v2H8V9z"/></svg></span><span class="label">Logs</span></button>
+    <button class="sb-item" data-tip="Settings" onclick="go('settings',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 00-.48-.41h-3.84a.48.48 0 00-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87a.48.48 0 00.12.61l2.03 1.58c-.04.31-.06.63-.06.94 0 .31.02.63.06.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.26.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1115.6 12 3.6 3.6 0 0112 15.6z"/></svg></span><span class="label">Settings</span></button>
+    <button class="sb-item" data-tip="Blacklist" onclick="go('blacklist',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 014 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0120 12c0 4.42-3.58 8-8 8z"/></svg></span><span class="label">Blacklist</span></button>
+  </nav>
+
+  <div class="sb-section"><div class="sb-label">System</div></div>
+  <nav class="sb-nav">
+    <button class="sb-item" data-tip="System Tools" onclick="go('system',event)"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg></span><span class="label">System Tools</span></button>
+  </nav>
+
+  <div class="sb-user">
+    <div class="sb-avatar" id="sbAvatar">A</div>
+    <div class="sb-uinfo">
+      <div class="sb-uname" id="sbUsername">admin</div>
+      <div class="sb-urole">Administrator</div>
+    </div>
+    <button class="sb-logout" title="Logout" onclick="doLogout()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+    </button>
+  </div>
+</aside>
+
+<!-- ═══ MAIN ═══ -->
+<div class="main" id="adminMain" style="display:none">
+  <div class="topbar">
+    <div style="display:flex;align-items:center;gap:10px">
+      <button class="mobile-menu-btn" onclick="document.getElementById('adminSidebar').classList.toggle('mobile-open')"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg></button>
+      <div class="tb-title" id="pageTitle">Dashboard</div>
+    </div>
+    <div class="tb-right">
+      <div class="tb-pill"><i></i> System Online</div>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <!-- ══ DASHBOARD ══ -->
+    <div class="page active" id="p-dashboard">
+      <div class="stats-row" id="statsRow">
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--ac2)"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg></div><div class="stat-val" id="s-users">—</div><div class="stat-label">Total Users</div><div class="stat-sub" id="s-users-sub"></div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--green)"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg></div><div class="stat-val" id="s-links">—</div><div class="stat-label">Links Today</div><div class="stat-sub" id="s-links-sub"></div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--amber)"><path d="M4 1h16a2 2 0 012 2v18a2 2 0 01-2 2H4a2 2 0 01-2-2V3a2 2 0 012-2zm1 4v2h14V5H5zm0 4v2h14V9H5zm0 4v2h6v-2H5z"/></svg></div><div class="stat-val" id="s-prov">—</div><div class="stat-label">Provider Pool</div><div class="stat-sub" id="s-prov-sub"></div></div>
+        <div class="stat"><div class="stat-icon">⏱</div><div class="stat-val" id="s-uptime">—</div><div class="stat-label">Uptime</div><div class="stat-sub" id="s-uptime-sub"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M4 1h16a2 2 0 012 2v18a2 2 0 01-2 2H4a2 2 0 01-2-2V3a2 2 0 012-2zm1 4v2h14V5H5zm0 4v2h14V9H5zm0 4v2h6v-2H5z"/></svg> Provider Pool</h3></div><div class="card-body" id="dashProviders">Loading...</div></div>
+        <div class="card"><div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/></svg> Recent Logs</h3></div><div class="card-body" id="dashLogs" style="max-height:250px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:.72rem;color:var(--tx2);line-height:1.8"></div></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/></svg> System Info</h3><button class="btn-sm" onclick="loadSystemInfo()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button></div>
+        <div class="card-body" id="systemInfoBody" style="font-size:.82rem;color:var(--tx2)">Loading...</div>
+      </div>
+    </div>
+
+    <!-- ══ USERS ══ -->
+    <div class="page" id="p-users">
+      <div class="toolbar">
+        <input class="tb-search" id="userSearch" placeholder="Search users..." style="width:220px" oninput="loadUsers()">
+        <select id="userRoleFilter" onchange="loadUsers()">
+          <option value="">All Roles</option><option>admin</option><option>vip</option><option>pro</option><option>credits</option><option>free</option>
+        </select>
+        <select id="userStatusFilter" onchange="loadUsers()">
+          <option value="">All Status</option><option value="active">Active</option><option value="banned">Banned</option>
+        </select>
+        <button class="btn-primary" onclick="showAddUser()">+ Add User</button>
+        <button class="btn-outline red" id="bulkDeleteBtn" style="display:none" onclick="bulkDeleteUsers()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg> Delete Selected (<span id="bulkCount">0</span>)</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table class="users-tbl"><thead><tr>
+          <th class="col-cb"><input type="checkbox" id="selectAllUsers" onchange="toggleSelectAll(this)"></th>
+          <th class="col-user">User</th><th class="col-role">Role</th><th class="col-credits">Credits</th><th class="col-bw">Bandwidth</th><th class="col-st">Status</th><th class="col-login">Login</th><th class="col-act">Actions</th>
+        </tr></thead>
+        <tbody id="usersTable"></tbody></table>
+      </div>
+    </div>
+
+    <!-- ══ PROVIDERS ══ -->
+    <div class="page" id="p-accounts">
+      <div class="toolbar">
+        <button class="btn-primary" onclick="autoRegister()">⚡ Auto Register</button>
+        <button class="btn-outline" onclick="registerOnly()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h5v2H8v-2z"/></svg> Register Only</button>
+        <button class="btn-outline" onclick="healthCheckAll()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Health Check All</button>
+      </div>
+      <div class="card" id="sseLogCard" style="display:none">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg> Auto Register Log</h3><button class="btn-sm" onclick="clearSSELog()">Clear</button></div>
+        <div class="card-body" id="sseLogBox" style="max-height:240px;overflow-y:auto;font-family:'JetBrains Mono',monospace;font-size:.72rem;line-height:1.9;color:var(--tx2)"></div>
+      </div>
+      <div class="card" id="hcResultCard" style="display:none">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg> Health Check Results</h3><button class="btn-sm" onclick="document.getElementById('hcResultCard').style.display='none'">Close</button></div>
+        <div class="card-body" id="hcResultBody" style="font-size:.82rem;color:var(--tx2)"></div>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table><thead><tr><th>●</th><th>Username</th><th>Email</th><th>Premium</th><th>Expiry</th><th>Actions</th></tr></thead>
+        <tbody id="providersTable"></tbody></table>
+      </div>
+    </div>
+
+    <!-- ══ PAYMENTS ══ -->
+    <div class="page" id="p-payments">
+      <div class="stats-row">
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--green)"><path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/></svg></div><div class="stat-val" id="s-revenue">—</div><div class="stat-label">Total Revenue</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--ac2)"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 002 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM9 10H7v2h2v-2zm4 0h-2v2h2v-2zm4 0h-2v2h2v-2z"/></svg></div><div class="stat-val" id="s-revenue-today">—</div><div class="stat-label">Today</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--amber)"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/></svg></div><div class="stat-val" id="s-subs-active">—</div><div class="stat-label">Active Subs</div></div>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4H4V6h16v2z"/></svg> Orders</h3></div>
+        <table><thead><tr><th>Code</th><th>User</th><th>Type</th><th>Amount</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
+        <tbody id="paymentsTable"></tbody></table>
+      </div>
+      <div class="card" style="overflow-x:auto;margin-top:12px">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 2l5 5h-5V4zM8 13h8v2H8v-2zm0 4h8v2H8v-2z"/></svg> Subscriptions</h3></div>
+        <table><thead><tr><th>User</th><th>Plan</th><th>Price</th><th>Started</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody id="subsTable"></tbody></table>
+      </div>
+    </div>
+
+    <!-- ══ LOGS ══ -->
+    <div class="page" id="p-logs">
+      <div class="toolbar"><button class="btn-outline" onclick="loadLogs()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Refresh</button></div>
+      <div class="logs-pre" id="logsContent">Loading...</div>
+    </div>
+
+    <!-- ══ SETTINGS ══ -->
+    <div class="page" id="p-settings">
+      <div class="toolbar">
+        <div style="flex:1;font-size:.85rem;color:var(--tx2)">Configure quotas, bandwidth, and pricing for each user tier</div>
+      </div>
+      <div id="settingsGrid" class="settings-grid"></div>
+      <div class="settings-save-bar">
+        <button class="btn-outline" onclick="loadSettings()">Reset Changes</button>
+        <button class="btn-primary" onclick="saveSettings()"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg> Save All Changes</button>
+      </div>
+    </div>
+
+    <!-- ══ GET LINKS ══ -->
+    <div class="page" id="p-links">
+      <div class="card"><div class="card-body">
+        <p style="color:var(--tx2);font-size:.88rem">⚡ Generate links with admin privileges (unlimited quota, inspect access).</p>
+        <div style="margin-top:12px"><a href="/" class="btn-primary" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px">Open Get Links →</a></div>
+      </div></div>
+    </div>
+
+    <!-- ══ DOWNLOADS ══ -->
+    <div class="page" id="p-downloads">
+      <div class="stats-row" id="dlStatsRow">
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--ac2)"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg></div><div class="stat-val" id="dl-active">0</div><div class="stat-label">Active</div></div>
+        <div class="stat"><div class="stat-icon">⏸</div><div class="stat-val" id="dl-paused">0</div><div class="stat-label">Paused</div></div>
+        <div class="stat"><div class="stat-icon">✓</div><div class="stat-val" id="dl-completed">0</div><div class="stat-label">Completed</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--amber)"><path d="M21 16.5c0 .38-.21.71-.53.88l-7.9 4.44c-.16.09-.34.14-.52.14h-.1a.94.94 0 01-.52-.14l-7.9-4.44A1.01 1.01 0 013 16.5v-9c0-.38.21-.71.53-.88l7.9-4.44c.16-.09.34-.14.52-.14h.1c.18 0 .36.05.52.14l7.9 4.44c.32.17.53.5.53.88v9z"/></svg></div><div class="stat-val" id="dl-total-size">0</div><div class="stat-label">Total Size</div></div>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 2a1 1 0 011 1v10.586l3.293-3.293a1 1 0 111.414 1.414l-5 5a1 1 0 01-1.414 0l-5-5a1 1 0 111.414-1.414L11 13.586V3a1 1 0 011-1zM5 20a1 1 0 100 2h14a1 1 0 100-2H5z"/></svg> Cloud Downloads</h3><button class="btn-outline" onclick="loadDownloads()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Refresh</button></div>
+        <table><thead><tr><th>User</th><th>File</th><th>Size</th><th>Progress</th><th>Speed</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody id="downloadsTable"></tbody></table>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg> Download History</h3><button class="btn-outline red" onclick="clearDownloadHistory()"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg> Clear History</button></div>
+        <table><thead><tr><th>User</th><th>File</th><th>Size</th><th>Duration</th><th>Status</th><th>Date</th></tr></thead>
+        <tbody id="dlHistoryTable"></tbody></table>
+      </div>
+    </div>
+
+    <!-- ══ SYSTEM TOOLS ══ -->
+    <div class="page" id="p-system">
+      <!-- Maintenance Mode -->
+      <div class="card">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/></svg> Maintenance Mode</h3></div>
+        <div class="card-body">
+          <p style="color:var(--tx2);font-size:.85rem;margin-bottom:14px">When enabled, all non-admin API requests return 503. Admin dashboard and auth remain accessible.</p>
+          <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.88rem">
+              <input type="checkbox" id="maintenanceToggle" onchange="toggleMaintenance()">
+              <span id="maintenanceLabel">Maintenance Mode is OFF</span>
+            </label>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label style="font-size:.72rem;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px">Maintenance Message</label>
+            <input type="text" id="maintenanceMsg" placeholder="Site is under maintenance..." style="width:100%;margin-top:4px">
+          </div>
+        </div>
+      </div>
+
+      <!-- Database Backup -->
+      <div class="card">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg> Database Backup</h3></div>
+        <div class="card-body">
+          <p style="color:var(--tx2);font-size:.85rem;margin-bottom:14px">Download a complete backup of the SQLite database. Includes all users, settings, payments, and history.</p>
+          <button class="btn-primary" onclick="downloadBackup()"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 2a1 1 0 011 1v10.586l3.293-3.293a1 1 0 111.414 1.414l-5 5a1 1 0 01-1.414 0l-5-5a1 1 0 111.414-1.414L11 13.586V3a1 1 0 011-1zM5 20a1 1 0 100 2h14a1 1 0 100-2H5z"/></svg> Download Backup</button>
+        </div>
+      </div>
+
+      <!-- Server Info -->
+      <div class="card">
+        <div class="card-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg> Server Health</h3></div>
+        <div class="card-body" id="serverHealthInfo" style="font-size:.85rem;color:var(--tx2)">Loading...</div>
+      </div>
+    </div>
+
+    <!-- ══ BLACKLIST ══ -->
+    <div class="page" id="p-blacklist">
+      <div class="stats-row" id="blStatsRow">
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--red)"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 014 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0120 12c0 4.42-3.58 8-8 8z"/></svg></div><div class="stat-val" id="bl-active">0</div><div class="stat-label">Active Rules</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--amber)"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="stat-val" id="bl-hits">0</div><div class="stat-label">Total Hits</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--ac2)"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg></div><div class="stat-val" id="bl-auto">0</div><div class="stat-label">Auto-banned</div></div>
+        <div class="stat"><div class="stat-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="var(--green)"><path d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67a.49.49 0 01-.44.28zM3.5 9.72a.499.499 0 01-.25-.93c.67-.36 1.39-.66 2.13-.89.26-.08.53.07.61.33.08.25-.07.53-.33.61-.67.21-1.33.49-1.93.81a.49.49 0 01-.23.07zm17 0c-.08 0-.16-.02-.23-.06a12.5 12.5 0 00-1.93-.81.502.502 0 01.28-.96c.75.23 1.47.53 2.13.89.24.13.34.43.21.67a.49.49 0 01-.46.27zM12 21.35l-.55-.37c-.24-.17-.48-.34-.71-.53a18.6 18.6 0 01-5.27-6.81c-.24-.53-.42-1.08-.55-1.64-.13-.56-.19-1.13-.19-1.7 0-1.72.63-3.36 1.79-4.63A6.69 6.69 0 0112 3.78c1.98 0 3.86.83 5.27 2.31 1.16 1.21 1.94 3.02 1.94 4.61 0 4.47-3.29 8.07-7.21 10.65z"/></svg></div><div class="stat-val" id="bl-manual">0</div><div class="stat-label">Manual</div></div>
+      </div>
+      <div class="toolbar">
+        <input class="tb-search" id="blSearch" placeholder="Search value or reason..." style="width:220px" oninput="loadBlacklist()">
+        <select id="blTypeFilter" onchange="loadBlacklist()">
+          <option value="">All Types</option><option value="ip">IP</option><option value="subnet">Subnet</option><option value="ua">User-Agent</option>
+        </select>
+        <button class="btn-primary" onclick="showAddBlacklist()"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg> Add Entry</button>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table><thead><tr>
+          <th>Type</th><th>Value</th><th>Reason</th><th>Source</th><th>Hits</th><th>Expires</th><th>Added</th><th>Actions</th>
+        </tr></thead>
+        <tbody id="blacklistTable"></tbody></table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══ ADD USER MODAL ═══ -->
+<div class="modal-bg" id="addUserModal">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-top"><h3>+ Add User</h3><button class="modal-close" onclick="document.getElementById('addUserModal').classList.remove('show')">&times;</button></div>
+    <div class="m-body">
+      <div class="m-error" id="addUserError"></div>
+      <div class="m-field"><label>Username</label><input class="m-input" id="newUsername"></div>
+      <div class="m-field"><label>Email</label><input class="m-input" id="newEmail" type="email"></div>
+      <div class="m-field"><label>Password</label><input class="m-input" id="newPassword" type="password"></div>
+      <div class="m-field"><label>Role</label>
+        <select class="m-input" id="newRole"><option value="free">FREE</option><option value="vip">VIP</option><option value="pro">PRO</option><option value="admin">ADMIN</option></select>
+      </div>
+      <button class="m-submit" onclick="createUser()">Create User</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ ROLE PICKER MODAL ═══ -->
+<div class="modal-bg" id="roleModal">
+  <div class="modal" style="max-width:380px">
+    <div class="modal-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg> Change Role</h3><button class="modal-close" onclick="document.getElementById('roleModal').classList.remove('show')">&times;</button></div>
+    <div class="m-body">
+      <p style="font-size:.8rem;color:var(--tx2);margin:0 0 14px">User: <strong id="roleModalUser" style="color:var(--tx)"></strong></p>
+      <input type="hidden" id="roleModalUserId">
+      <div id="roleOptions" style="display:flex;flex-direction:column;gap:8px"></div>
+      <button class="m-submit" onclick="confirmRoleChange()" style="margin-top:16px">✓ Apply Role</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ CONFIRM MODAL ═══ -->
+<div class="modal-bg" id="confirmModal">
+  <div class="modal" style="max-width:400px">
+    <div class="modal-top"><h3 id="confirmTitle">⚠ Confirm</h3><button class="modal-close" onclick="resolveDialog(false)">&times;</button></div>
+    <div class="m-body">
+      <p id="confirmMsg" style="font-size:.88rem;color:var(--tx2);line-height:1.6;margin:0 0 18px"></p>
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn-outline" onclick="resolveDialog(false)">Cancel</button>
+        <button class="btn-primary" id="confirmOk" onclick="resolveDialog(true)">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ PROMPT MODAL ═══ -->
+<div class="modal-bg" id="promptModal">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-top"><h3 id="promptTitle">✏ Input</h3><button class="modal-close" onclick="resolveDialog(null)">&times;</button></div>
+    <div class="m-body">
+      <p id="promptMsg" style="font-size:.85rem;color:var(--tx2);line-height:1.5;margin:0 0 12px"></p>
+      <input class="m-input" id="promptInput" autocomplete="off" style="margin-bottom:16px">
+      <div style="display:flex;gap:10px;justify-content:flex-end">
+        <button class="btn-outline" onclick="resolveDialog(null)">Cancel</button>
+        <button class="btn-primary" onclick="resolveDialog(document.getElementById('promptInput').value)">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ ADD BLACKLIST MODAL ═══ -->
+<div class="modal-bg" id="addBlacklistModal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-top"><h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zM4 12c0-4.42 3.58-8 8-8 1.85 0 3.55.63 4.9 1.69L5.69 16.9A7.902 7.902 0 014 12zm8 8c-1.85 0-3.55-.63-4.9-1.69L18.31 7.1A7.902 7.902 0 0120 12c0 4.42-3.58 8-8 8z"/></svg> Add to Blacklist</h3><button class="modal-close" onclick="document.getElementById('addBlacklistModal').classList.remove('show')">&times;</button></div>
+    <div class="m-body">
+      <div class="m-error" id="addBlError"></div>
+      <div class="m-field"><label>Type</label>
+        <select class="m-input" id="blNewType" onchange="updateBlPlaceholder()">
+          <option value="ip">IP Address</option>
+          <option value="subnet">Subnet (CIDR)</option>
+          <option value="ua">User-Agent Pattern</option>
+        </select>
+      </div>
+      <div class="m-field"><label>Value</label>
+        <input class="m-input" id="blNewValue" placeholder="e.g. 1.2.3.4">
+        <div style="font-size:.7rem;color:var(--tx3);margin-top:4px" id="blValueHint">IPv4 or IPv6 address</div>
+      </div>
+      <div class="m-field"><label>Reason (optional)</label>
+        <input class="m-input" id="blNewReason" placeholder="e.g. Spam bot">
+      </div>
+      <div class="m-field"><label>Expires (minutes, 0 = permanent)</label>
+        <input class="m-input" id="blNewExpires" type="number" value="0" min="0" placeholder="0">
+      </div>
+      <button class="m-submit" onclick="addBlacklistEntry()" style="background:linear-gradient(135deg,#ef4444,#dc2626)">⊘ Block</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ USER DETAIL MODAL ═══ -->
+<div class="modal-bg" id="userDetailModal">
+  <div class="modal" style="max-width:680px;max-height:90vh;overflow-y:auto">
+    <div class="modal-top"><h3 id="udTitle"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg> User Detail</h3><button class="modal-close" onclick="document.getElementById('userDetailModal').classList.remove('show')">&times;</button></div>
+    <div class="m-body" id="udBody" style="padding:16px 22px 22px">Loading...</div>
+  </div>
+</div>
+
+<div class="toast-box" id="toastBox"></div>
+
+<style>@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}</style>
+<script>
+async function adminLogin() {
+  const user = document.getElementById('adminUser').value.trim();
+  const pass = document.getElementById('adminPass').value;
+  const err = document.getElementById('adminLoginError');
+  const btn = document.getElementById('adminLoginBtn');
+  err.style.display = 'none';
+  if (!user || !pass) { err.textContent = 'Username and password required'; err.style.display = 'block'; return; }
+
+  // Loading state
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.style.opacity = '.7';
+  btn.style.pointerEvents = 'none';
+  btn.innerHTML = '<span style="display:inline-flex;align-items:center;gap:8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="animation:spin .8s linear infinite"><circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-dashoffset="8"/></svg> Signing in...</span>';
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: user, password: pass }), credentials: 'include'
+    });
+    const d = await res.json();
+    if (!res.ok || d.error) { err.textContent = d.error || 'Login failed'; err.style.display = 'block'; resetBtn(); return; }
+    if (d.user?.role !== 'admin') { err.textContent = 'Admin access only'; err.style.display = 'block'; resetBtn(); return; }
+    window.location.reload();
+  } catch { err.textContent = 'Network error'; err.style.display = 'block'; resetBtn(); }
+
+  function resetBtn() {
+    btn.disabled = false;
+    btn.style.opacity = '';
+    btn.style.pointerEvents = '';
+    btn.style.background = 'linear-gradient(135deg,#3b82f6,#60a5fa,#93c5fd)';
+    btn.textContent = origText;
+  }
+}
+</script>
+<script src="admin.js"></script>
+</body>
+</html>

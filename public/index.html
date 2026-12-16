@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RapidDL — Premium Link Generator</title>
+  <meta name="description" content="Generate premium download links for Rapidgator files. Fast, secure, and free.">
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div class="app">
+
+    <!-- ═══ HEADER ═══ -->
+    <header class="header">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+        </svg>
+        <h1>RapidDL</h1>
+      </div>
+      <div class="h-right">
+        <button class="status-pill" id="statusPill" onclick="toggleHostPanel()">
+          <i id="globalDot"></i>
+          <span id="statusText">Loading...</span>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            style="opacity:.4">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+          <!-- Host Status Dropdown -->
+          <div class="host-panel" id="hostPanel">
+            <div class="hp-title">Host Status <span>Updated just now</span></div>
+            <div id="hostPanelContent"></div>
+            <a href="status.html" class="hp-link">View all hosts →</a>
+          </div>
+        </button>
+
+        <!-- Premium badge (hidden until login) -->
+        <div class="prem-pill" id="premPill">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+          </svg>
+          <span id="premText">—</span>
+          <button title="Refresh" onclick="event.stopPropagation();refreshUserStatus()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Login button -->
+        <button class="login-btn" id="loginBtn" onclick="openModal()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+            <polyline points="10 17 15 12 10 7" />
+            <line x1="15" y1="12" x2="3" y2="12" />
+          </svg>
+          Login
+        </button>
+
+        <!-- User pill (visible when logged in) -->
+        <div class="user-pill" id="userPill" onclick="toggleDD()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+          </svg> <span id="userName">user</span>
+          <span class="role" id="userRole">Free</span> ▾
+          <div class="user-dd" id="userDD">
+            <a href="myaccount.html"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"
+                style="vertical-align:-2px">
+                <path
+                  d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+              </svg> Profile</a>
+            <a href="myaccount.html#billing"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"
+                style="vertical-align:-2px">
+                <path d="M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4H4V6h16v2z" />
+              </svg> Billing</a>
+            <a href="#" onclick="showChangePassword(event)"><svg width="14" height="14" viewBox="0 0 24 24"
+                fill="currentColor" style="vertical-align:-2px">
+                <path
+                  d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM9 8V6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9z" />
+              </svg> Password</a>
+            <hr>
+            <a href="#" onclick="doLogout(event)" style="color:#ef4444"><svg width="14" height="14" viewBox="0 0 24 24"
+                fill="currentColor" style="vertical-align:-2px">
+                <path
+                  d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5a2 2 0 00-2 2v4h2V5h14v14H5v-4H3v4a2 2 0 002 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" />
+              </svg> Logout</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Force password change banner -->
+    <div class="pw-banner" id="pwBanner">
+      ⚠️ Vui lòng đổi mật khẩu mặc định. <a href="#" onclick="showChangePassword(event)">Đổi ngay</a>
+    </div>
+
+    <!-- Email verification banner (B2) -->
+    <div class="pw-banner" id="emailVerifyBanner">
+      ✉️ Vui lòng xác thực email để bảo vệ tài khoản. <a href="#" onclick="resendVerification(event)">Gửi lại email xác thực</a>
+    </div>
+
+    <!-- ═══ HOST STATUS BAR ═══ -->
+    <div class="hosts-bar" id="hostsBar">
+      <span>Hosts</span>
+    </div>
+
+    <!-- ═══ MAINTENANCE BANNER ═══ -->
+    <div class="maint-banner" id="maintBanner" style="display:none">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z" />
+      </svg>
+      <span id="maintMsg">Site is under maintenance. Please check back later.</span>
+    </div>
+
+    <!-- ═══ QUOTA BAR (free users only) ═══ -->
+    <div class="quota-bar" id="quotaBar" style="display:none">
+      <div class="quota-text"><span id="quotaText">0/3 links used today</span><span id="quotaRemain">3 remaining</span>
+      </div>
+      <div class="quota-fill-bg">
+        <div class="quota-fill" id="quotaFill" style="width:0%"></div>
+      </div>
+    </div>
+
+    <!-- ═══ LINK INPUT ═══ -->
+    <section class="card">
+      <div class="card-head">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+        <h2>Rapidgator Links</h2>
+      </div>
+      <p class="card-desc">Paste one or more Rapidgator links, one per line</p>
+      <textarea id="linksInput" rows="5"
+        placeholder="https://rapidgator.net/file/abc123/filename.rar&#10;https://rapidgator.net/file/def456/filename.zip"
+        spellcheck="false"></textarea>
+
+      <!-- ═══ BANDWIDTH STATUS BAR (below textarea) ═══ -->
+      <div class="bw-bar" id="bwBar" style="display:none">
+        <div class="bw-info">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span id="bwText">Bandwidth: 0 / 0</span>
+        </div>
+        <div class="bw-fill-bg">
+          <div class="bw-fill" id="bwFill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- Bandwidth exceeded alert (shown when limit hit) -->
+      <div class="bw-alert" id="bwAlert" style="display:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+        <div class="bw-alert-content">
+          <span id="bwAlertText">Bandwidth hết rồi</span>
+          <a id="bwAlertAction" href="myaccount.html#billing" class="bw-alert-btn">Nâng cấp</a>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-primary" id="getLinksBtn" onclick="handleGenerate()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+          Generate Links
+        </button>
+        <button class="btn btn-ghost" id="inspectBtn" style="display:none" onclick="handleInspect()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          Inspect
+        </button>
+      </div>
+      <!-- Turnstile captcha container (shown for guests when enabled) -->
+      <div id="turnstileContainer" style="display:none;margin-top:12px">
+        <div id="turnstileWidget"></div>
+      </div>
+    </section>
+
+    <!-- ═══ RESULTS ═══ -->
+    <section class="results" id="resultsSection">
+      <div id="resultsContainer"></div>
+    </section>
+
+    <!-- ═══ HISTORY ═══ -->
+    <section class="card hist-card" id="historyCard" style="display:none">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          <h2>Download History</h2>
+          <span class="hist-count" id="histCount">0</span>
+        </div>
+        <div class="right">
+          <button class="btn btn-ghost" style="padding:6px 12px;font-size:.78rem"
+            onclick="clearHistory()">Clear</button>
+        </div>
+      </div>
+      <div id="historyContainer"></div>
+    </section>
+
+    <!-- ═══ PRICING SECTION ═══ -->
+    <section class="pricing-section" id="pricingSection">
+      <div class="pricing-inner">
+      <div class="pricing-header">
+        <h2 class="pricing-title">Chọn gói phù hợp với bạn</h2>
+        <p class="pricing-subtitle">Trả theo nhu cầu — nâng cấp hoặc hạ cấp bất cứ lúc nào</p>
+      </div>
+
+      <div class="pricing-cards">
+        <!-- GUEST -->
+        <div class="p-card p-guest">
+          <div class="p-card-top">
+            <div class="p-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 10-16 0"/></svg></div>
+            <span class="p-label">Guest</span>
+            <p class="p-tagline">Dùng thử không cần tài khoản</p>
+            <div class="p-price"><span class="p-amount">Miễn phí</span></div>
+          </div>
+          <ul class="p-features">
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="guest.links">2</span> link / ngày</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="guest.bandwidth">500 MB</span> bandwidth</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> File tối đa 500 MB</li>
+            <li class="p-feat dim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> 300 KB/s · Chờ 30s</li>
+            <li class="p-feat dim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> Có quảng cáo</li>
+          </ul>
+          <div class="p-btn-wrap">
+            <button class="p-btn p-btn-free" onclick="document.getElementById('linksInput').focus();window.scrollTo({top:0,behavior:'smooth'})">Dùng thử ngay</button>
+          </div>
+        </div>
+
+        <!-- FREE -->
+        <div class="p-card p-free">
+          <div class="p-card-top">
+            <div class="p-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4-4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></div>
+            <span class="p-label">Free</span>
+            <p class="p-tagline">Đăng ký nhận thêm quyền lợi</p>
+            <div class="p-price"><span class="p-amount">Miễn phí</span></div>
+          </div>
+          <ul class="p-features">
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="free.links">5</span> link / ngày</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="free.bandwidth">1.5 GB</span> bandwidth</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> File tối đa 1.5 GB</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Tốc độ 1.5 MB/s</li>
+            <li class="p-feat dim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> Chờ 10s · Banner Ads</li>
+          </ul>
+          <div class="p-btn-wrap">
+            <button class="p-btn p-btn-free" onclick="openModal();switchTab('register')">Tạo tài khoản miễn phí</button>
+          </div>
+        </div>
+
+        <!-- CREDITS -->
+        <div class="p-card p-credits">
+          <div class="p-card-top">
+            <div class="p-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></div>
+            <span class="p-label">Credits</span>
+            <p class="p-tagline">Trả theo dung lượng thực tế</p>
+            <div class="p-price"><span class="p-amount" data-pricing="credits.price_per_gb">1,000₫</span><span class="p-period">/ 1 GB</span></div>
+          </div>
+          <ul class="p-features">
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Link không giới hạn</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> File tối đa 5 GB</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Tốc độ 5 MB/s</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Không chờ · Không ads</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> 2 luồng tải đồng thời</li>
+          </ul>
+          <div class="p-btn-wrap">
+            <a class="p-btn p-btn-credits" href="myaccount.html#billing">Mua Credits</a>
+          </div>
+        </div>
+
+        <!-- VIP -->
+        <div class="p-card p-vip">
+          <div class="p-badge">Phổ biến nhất</div>
+          <div class="p-card-top">
+            <div class="p-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
+            <span class="p-label">VIP</span>
+            <p class="p-tagline">Lựa chọn tiết kiệm nhất</p>
+            <div class="p-price"><span class="p-amount" data-pricing="vip.price">59,000₫</span><span class="p-period">/ tháng</span></div>
+          </div>
+          <ul class="p-features">
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Link không giới hạn</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="vip.bandwidth">20 GB</span> / ngày</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> File tối đa 10 GB</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Tốc độ 8 MB/s</li>
+            <li class="p-feat gold"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Cloud Download 15 GB</li>
+            <li class="p-feat gold"><svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> 5 luồng tải đồng thời</li>
+          </ul>
+          <div class="p-btn-wrap">
+            <a class="p-btn p-btn-vip" href="myaccount.html#billing">Đăng ký VIP</a>
+          </div>
+        </div>
+
+        <!-- PRO -->
+        <div class="p-card p-pro">
+          <div class="p-badge p-badge-pro">Max Speed</div>
+          <div class="p-card-top">
+            <div class="p-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+            <span class="p-label">PRO</span>
+            <p class="p-tagline">Dành cho dân chuyên</p>
+            <div class="p-price"><span class="p-amount" data-pricing="pro.price">129,000₫</span><span class="p-period">/ tháng</span></div>
+          </div>
+          <ul class="p-features">
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Link không giới hạn</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <span data-pricing="pro.bandwidth">50 GB</span> / ngày</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> File tối đa 20 GB</li>
+            <li class="p-feat"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> <strong>Tốc độ tối đa</strong></li>
+            <li class="p-feat pro-hl"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Cloud Download 30 GB</li>
+            <li class="p-feat pro-hl"><svg viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Không giới hạn luồng tải</li>
+          </ul>
+          <div class="p-btn-wrap">
+            <a class="p-btn p-btn-pro" href="myaccount.html#billing">Đăng ký PRO</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Trust signals -->
+      <div class="p-trust">
+        <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg> Thanh toán an toàn</span>
+        <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Credits không hết hạn</span>
+        <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> Kích hoạt tức thì</span>
+      </div>
+
+      <!-- Comparison Table -->
+      <div class="p-compare">
+        <button class="p-compare-toggle" id="compareToggle" onclick="document.getElementById('compareTable').classList.toggle('show');this.classList.toggle('open')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          So sánh chi tiết các gói
+          <svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="p-table-wrap" id="compareTable">
+          <table class="p-table">
+            <thead>
+              <tr><th>Tính năng</th><th>Guest</th><th>Free</th><th>Credits</th><th class="vip-col">VIP</th><th>PRO</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Giá cước</td><td>Miễn phí</td><td>Miễn phí</td><td><span data-pricing="credits.price_per_gb">1.000₫</span>/GB</td><td class="vip-col"><span data-pricing="vip.price">59.000₫</span>/th</td><td><span data-pricing="pro.price">129.000₫</span>/th</td></tr>
+              <tr><td>Links / ngày</td><td><span data-pricing="guest.links">2</span></td><td><span data-pricing="free.links">5</span></td><td>∞</td><td class="vip-col">∞</td><td>∞</td></tr>
+              <tr><td>Băng thông</td><td><span data-pricing="guest.bandwidth">500 MB</span></td><td><span data-pricing="free.bandwidth">1.5 GB</span></td><td>Theo credits</td><td class="vip-col"><span data-pricing="vip.bandwidth">20 GB</span></td><td><span data-pricing="pro.bandwidth">50 GB</span></td></tr>
+              <tr><td>File tối đa</td><td>500 MB</td><td>1.5 GB</td><td>5 GB</td><td class="vip-col">10 GB</td><td>20 GB</td></tr>
+              <tr><td>Tốc độ</td><td>300 KB/s</td><td>1.5 MB/s</td><td>5 MB/s</td><td class="vip-col">8 MB/s</td><td>Max Speed</td></tr>
+              <tr><td>Thời gian chờ</td><td>30s</td><td>10s</td><td>—</td><td class="vip-col">—</td><td>—</td></tr>
+              <tr><td>Tải đồng thời</td><td>1</td><td>1</td><td>2</td><td class="vip-col">5</td><td>∞</td></tr>
+              <tr><td>Quảng cáo</td><td>Full Ads</td><td>Banner</td><td>—</td><td class="vip-col">—</td><td>—</td></tr>
+              <tr><td>Cloud Download</td><td>—</td><td>—</td><td>—</td><td class="vip-col">15 GB</td><td>30 GB</td></tr>
+              <tr><td>Lịch sử tải</td><td>—</td><td>7 ngày</td><td>30 ngày</td><td class="vip-col">Trọn đời</td><td>Trọn đời</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- FAQ -->
+      <div class="p-faq">
+        <h3 class="p-faq-title">Câu hỏi thường gặp</h3>
+        <div class="p-faq-item" onclick="this.classList.toggle('open')">
+          <div class="p-faq-q"><span>Credits có hết hạn không?</span><svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg></div>
+          <div class="p-faq-a">Không. Credits có giá trị vĩnh viễn — 1,000₫ = 1 GB dung lượng tải, trừ theo dung lượng file thực tế.</div>
+        </div>
+        <div class="p-faq-item" onclick="this.classList.toggle('open')">
+          <div class="p-faq-q"><span>VIP/PRO có tự động trừ tiền không?</span><svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg></div>
+          <div class="p-faq-a">Không tự động trừ tiền. Hệ thống sẽ thông báo khi gói sắp hết hạn để bạn chủ động gia hạn qua QR.</div>
+        </div>
+        <div class="p-faq-item" onclick="this.classList.toggle('open')">
+          <div class="p-faq-q"><span>File lớn hơn giới hạn gói thì sao?</span><svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg></div>
+          <div class="p-faq-a">Bạn có thể nâng cấp lên gói cao hơn. VIP hỗ trợ file tới 10 GB, PRO hỗ trợ tới 20 GB.</div>
+        </div>
+        <div class="p-faq-item" onclick="this.classList.toggle('open')">
+          <div class="p-faq-q"><span>Cloud Download là gì?</span><svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg></div>
+          <div class="p-faq-a">Server tải file trước, bạn tải lại từ server — nhanh và ổn định hơn với file lớn. Chỉ VIP (15 GB) và PRO (30 GB).</div>
+        </div>
+        <div class="p-faq-item" onclick="this.classList.toggle('open')">
+          <div class="p-faq-q"><span>Thanh toán bằng gì?</span><svg class="p-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="6 9 12 15 18 9"/></svg></div>
+          <div class="p-faq-a">Chuyển khoản ngân hàng qua QR (PayOS/VietQR). Hỗ trợ tất cả ngân hàng VN, kích hoạt tức thì.</div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- ═══ FOOTER ═══ -->
+    <footer class="footer">
+      <div class="footer-links">
+        <a href="terms.html">Điều khoản</a>
+        <a href="privacy.html">Bảo mật</a>
+        <a href="contact.html">Liên hệ</a>
+        <a href="status.html">Trạng thái</a>
+      </div>
+      <div class="footer-copy">&copy; 2026 RapidDL · Premium Link Generator</div>
+    </footer>
+
+  </div>
+
+
+
+  <!-- ═══ AUTH MODAL ═══ -->
+  <div class="modal-bg" id="authModal">
+    <div class="modal">
+      <div class="modal-top">
+        <h3>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          <span id="modalTitle">Welcome to RapidDL</span>
+        </h3>
+        <button class="modal-close" onclick="closeModal()">&times;</button>
+      </div>
+      <div class="m-tabs">
+        <button class="m-tab active" onclick="switchTab('login')">Login</button>
+        <button class="m-tab" onclick="switchTab('register')">Register</button>
+      </div>
+      <div class="m-body">
+        <div class="m-error" id="authError"></div>
+        <form onsubmit="return false">
+          <div class="m-field" id="usernameField">
+            <label>Username</label>
+            <input class="m-input" type="text" id="mUser" placeholder="Enter username" autocomplete="username">
+          </div>
+          <div class="m-field reg-only forgot-only" id="emailField">
+            <label>Email</label>
+            <input class="m-input" type="email" id="mEmail" placeholder="your@email.com" autocomplete="email">
+          </div>
+          <div class="m-field" id="passwordField">
+            <label>Password</label>
+            <input class="m-input" type="password" id="mPass" placeholder="Enter password"
+              autocomplete="current-password">
+          </div>
+          <button class="m-submit" id="authSubmit" onclick="submitAuth()"><svg width="14" height="14"
+              viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px">
+              <path
+                d="M12 17a2 2 0 002-2 2 2 0 00-2-2 2 2 0 00-2 2 2 2 0 002 2zm6-9h-1V6a5 5 0 00-10 0v2H6a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V10a2 2 0 00-2-2zM8.9 6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H8.9V6z" />
+            </svg> Login</button>
+        </form>
+        <p class="m-msg" id="authMsg">Don't have an account? <a onclick="switchTab('register')">Register here</a></p>
+        <p class="m-msg login-only" id="forgotMsg" style="margin-top:6px"><a onclick="switchTab('forgot')">Forgot password?</a></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ INSPECT MODAL ═══ -->
+  <div class="modal-bg" id="inspectModal">
+    <div class="modal" style="max-width:700px">
+      <div class="modal-top">
+        <h3><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px">
+            <path
+              d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+          </svg> Raw Response Inspector</h3>
+        <button class="modal-close"
+          onclick="document.getElementById('inspectModal').classList.remove('show')">&times;</button>
+      </div>
+      <div class="m-body">
+        <div id="inspectMeta" style="margin-bottom:10px;font-size:.82rem;color:var(--tx2)"></div>
+        <pre id="inspectHtml"
+          style="background:#0a0a12;border:1px solid var(--bd);border-radius:10px;padding:14px;font-family:'JetBrains Mono',monospace;font-size:.72rem;max-height:400px;overflow:auto;color:var(--tx2);white-space:pre-wrap"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ LOADING ═══ -->
+  <div class="loading" id="loadingOverlay">
+    <div class="spinner"></div>
+    <p id="loadingText">Processing...</p>
+  </div>
+
+  <!-- ═══ TOAST ═══ -->
+  <div class="toast-box" id="toastBox"></div>
+
+  <script src="fingerprint.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // ─── Load Turnstile dynamically if enabled ───
+    (async function () {
+      try {
+        const res = await fetch('/api/config/public');
+        const config = await res.json();
+        if (config.turnstile_enabled && config.turnstile_site_key) {
+          window._turnstileSiteKey = config.turnstile_site_key;
+          // Load Turnstile script
+          const script = document.createElement('script');
+          script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad';
+          script.async = true;
+          document.head.appendChild(script);
+          window.onTurnstileLoad = function () {
+            const container = document.getElementById('turnstileContainer');
+            // Show only for guests (no auth token)
+            if (!localStorage.getItem('rdl_token')) {
+              container.style.display = 'block';
+              turnstile.render('#turnstileWidget', {
+                sitekey: config.turnstile_site_key,
+                callback: function (token) { window._turnstileToken = token; },
+                'expired-callback': function () { window._turnstileToken = null; },
+                theme: 'dark',
+              });
+            }
+          };
+        }
+      } catch (e) { /* config endpoint not available, skip Turnstile */ }
+    })();
+  </script>
+</body>
+
+</html>

@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.db
+cookies/
+logs/
+downloads/
+downloads_bk/
+backups/
+*.pb
+*.rar

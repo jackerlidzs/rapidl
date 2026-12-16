@@ -1,0 +1,1007 @@
+/**
+ * @module routes/downloads
+ * @description Proxy download streaming and cloud download management.
+ *
+ * Proxy download:
+ *   GET /dl/:filename          [authRequired + adminOnly]
+ *
+ * Cloud download:
+ *   POST   /api/cloud/start          [authRequired + adminOnly]
+ *   GET    /api/cloud/:id/progress   [authRequired]
+ *   POST   /api/cloud/:id/control    [authRequired + adminOnly]
+ *   GET    /api/cloud/list           [authRequired + adminOnly]
+ */
+
+const express = require('express');
+const { spawn } = require('child_process');
+const { Transform } = require('stream');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const proxyRouter = express.Router();
+const cloudRouter = express.Router();
+
+const { authRequired, authOptional, adminOnly } = require('../auth/middleware');
+const { verifyDownloadToken } = require('../auth/jwt');
+const { getDb } = require('../db/database');
+const { logStep, logger } = require('../utils/logger');
+const state = require('../shared/state');
+const { curlImpersonate, formatBytesServer, CURL_PATH } = require('../shared/helpers');
+const { checkDiskSpace, formatBytes } = require('../utils/scheduler');
+
+/**
+ * Application-level speed throttle using Transform stream.
+ * More reliable than curl's --limit-rate which can stall with certain
+ * servers, HTTP/2, or curl-impersonate variants.
+ */
+class ThrottleStream extends Transform {
+  /**
+   * @param {number} bytesPerSecond - Max throughput in bytes/sec. 0 = unlimited.
+   */
+  constructor(bytesPerSecond) {
+    super();
+    this.bytesPerSecond = bytesPerSecond;
+    this.bytesSentThisWindow = 0;
+    this.windowStart = Date.now();
+    this._pending = [];      // queued chunks waiting to be flushed
+    this._timer = null;
+    this._destroyed = false;
+  }
+
+  _transform(chunk, encoding, callback) {
+    if (this.bytesPerSecond <= 0 || this._destroyed) {
+      // Unlimited — pass through immediately
+      this.push(chunk);
+      return callback();
+    }
+    this._pending.push({ chunk, callback });
+    this._drain();
+  }
+
+  _drain() {
+    if (this._destroyed || this._pending.length === 0) return;
+
+    const now = Date.now();
+    const elapsed = (now - this.windowStart) / 1000;
+
+    // Reset window every second
+    if (elapsed >= 1) {
+      this.bytesSentThisWindow = 0;
+      this.windowStart = now;
+    }
+
+    const available = this.bytesPerSecond - this.bytesSentThisWindow;
+    if (available <= 0) {
+      // Budget exhausted for this window — wait until next window
+      if (!this._timer) {
+        const waitMs = Math.max(10, 1000 - Math.floor(elapsed * 1000));
+        this._timer = setTimeout(() => {
+          this._timer = null;
+          this._drain();
+        }, waitMs);
+      }
+      return;
+    }
+
+    // Send as much as we can from the front of the queue
+    const item = this._pending[0];
+    if (item.chunk.length <= available) {
+      // Whole chunk fits in budget
+      this._pending.shift();
+      this.bytesSentThisWindow += item.chunk.length;
+      this.push(item.chunk);
+      item.callback();
+      // Try to drain more
+      if (this._pending.length > 0) this._drain();
+    } else {
+      // Partial send: split chunk
+      const part = item.chunk.slice(0, available);
+      item.chunk = item.chunk.slice(available);
+      this.bytesSentThisWindow += part.length;
+      this.push(part);
+      // Don't call callback yet — chunk not fully consumed
+      // Schedule next drain
+      if (!this._timer) {
+        const msInWindow = Date.now() - this.windowStart;
+        this._timer = setTimeout(() => {
+          this._timer = null;
+          this._drain();
+        }, Math.max(10, 1000 - msInWindow));
+      }
+    }
+  }
+
+  _flush(callback) {
+    // Flush remaining pending chunks
+    const flushPending = () => {
+      if (this._pending.length === 0) return callback();
+      this._drain();
+      if (this._pending.length > 0) {
+        setTimeout(flushPending, 50);
+      } else {
+        callback();
+      }
+    };
+    flushPending();
+  }
+
+  _destroy(err, callback) {
+    this._destroyed = true;
+    if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+    // Flush pending callbacks to prevent backpressure hang
+    for (const item of this._pending) {
+      try { item.callback(); } catch {}
+    }
+    this._pending = [];
+    callback(err);
+  }
+}
+
+/**
+ * Middleware: Allow Admin, VIP, PRO only (for proxy downloads).
+ */
+function proxyAccessOnly(req, res, next) {
+  const allowed = ['admin', 'vip', 'pro'];
+  if (!allowed.includes(req.user.role)) {
+    return res.status(403).json({ error: 'This feature requires VIP, PRO, or Admin access' });
+  }
+  next();
+}
+
+const DOWNLOADS_DIR = path.resolve(process.env.DOWNLOAD_DIR || './downloads');
+
+// ─── Speed limits by role (bytes/sec) — defaults, overridden by DB settings ──
+const SPEED_LIMIT_DEFAULTS = {
+  guest:   307200,       // 300 KB/s
+  free:    1572864,      // 1.5 MB/s
+  credits: 5242880,      // 5 MB/s
+  vip:     8388608,      // 8 MB/s
+  pro:     0,            // unlimited (Max Speed)
+  admin:   0,            // unlimited
+};
+
+/**
+ * Get the speed limit for a role, checking DB settings first.
+ * DB key format: {role}_speed_limit  (e.g. guest_speed_limit)
+ * @param {string} role
+ * @returns {number} bytes/sec, 0 = unlimited
+ */
+function getSpeedLimit(role) {
+  try {
+    const db = getDb();
+    const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(`${role}_speed_limit`);
+    if (row && row.value !== '' && !isNaN(parseInt(row.value))) {
+      return parseInt(row.value);
+    }
+  } catch { /* fallback to default */ }
+  return SPEED_LIMIT_DEFAULTS[role] ?? 0;
+}
+
+// ─── Cloud download max file size by role (bytes) ─────
+const CLOUD_FILE_LIMITS = {
+  guest:   0,               // not allowed
+  free:    0,               // not allowed
+  credits: 0,               // not allowed
+  vip:     16106127360,     // 15 GB
+  pro:     32212254720,     // 30 GB
+  admin:   0,               // unlimited (0 = no limit)
+};
+
+// ─── Max concurrent downloads per role ────────────────
+const CONCURRENT_LIMITS = {
+  guest:   1,
+  free:    1,
+  credits: 2,
+  vip:     5,
+  pro:     0,  // unlimited (Không giới hạn)
+  admin:   0,  // unlimited
+};
+
+// ================================================================
+// GET /dl/:filename  — Proxy download via curl-impersonate stream
+// Auth: accepts JWT Bearer header OR ?token= signed download token
+// Mounted on proxyRouter at '/' → accessed as /dl/:filename
+// ================================================================
+proxyRouter.get('/:filename', async (req, res) => {
+  const filename = decodeURIComponent(req.params.filename);
+  const directUrl = state.downloadMap.get(filename);
+
+  if (!directUrl) {
+    return res.status(404).json({ error: 'Download link expired or not found. Generate the link again.' });
+  }
+
+  // ── Auth: verify signed download token from URL or fall back to Bearer JWT ──
+  let userRole = 'guest';
+  let userId = null;
+
+  const dlToken = req.query.token;
+  if (dlToken) {
+    try {
+      const decoded = verifyDownloadToken(dlToken);
+      userRole = decoded.role || 'guest';
+      userId = decoded.id;
+    } catch (err) {
+      return res.status(401).json({ error: 'Download token expired or invalid. Generate the link again.' });
+    }
+  } else {
+    // Fallback: check Bearer JWT header
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const { verifyAccessToken } = require('../auth/jwt');
+        const decoded = verifyAccessToken(authHeader.slice(7));
+        userRole = decoded.role || 'guest';
+        userId = decoded.id;
+      } catch { /* token invalid, continue as guest */ }
+    }
+  }
+
+  // Verify user is authenticated (any role with valid token)
+  if (!userId) {
+    return res.status(401).json({ error: 'Authentication required. Generate the link again.' });
+  }
+
+  // ── Concurrent download limit per role ──
+  const maxConcurrent = CONCURRENT_LIMITS[userRole] ?? 1;
+  if (maxConcurrent > 0) {
+    let activeCount = 0;
+    for (const [, dl] of state.activeDownloads) {
+      if (dl.userId === userId) activeCount++;
+    }
+    if (activeCount >= maxConcurrent) {
+      return res.status(429).json({
+        error: `Concurrent download limit reached (${maxConcurrent}). Wait for current download to finish.`,
+        limit: maxConcurrent,
+        active: activeCount,
+        upgrade: userRole === 'vip' ? 'Nâng cấp PRO để tải không giới hạn' : 
+                 ['guest', 'free', 'credits'].includes(userRole) ? 'Nâng cấp VIP để tải 5 file cùng lúc' : null,
+      });
+    }
+  }
+
+  // ── Server-side wait time enforcement ──
+  // Token contains wait_until timestamp; reject download if called too early
+  if (dlToken) {
+    try {
+      const decoded = require('../auth/jwt').verifyDownloadToken(dlToken);
+      if (decoded.wait_until && decoded.wait_until > Math.floor(Date.now() / 1000)) {
+        const remaining = decoded.wait_until - Math.floor(Date.now() / 1000);
+        return res.status(403).json({
+          error: `Please wait ${remaining} seconds before downloading`,
+          wait_remaining: remaining,
+          wait_until: decoded.wait_until,
+        });
+      }
+    } catch { /* token already verified above, skip */ }
+  }
+
+  logStep('DOWNLOAD', `Proxy download: ${filename} for user #${userId} (role: ${userRole})`);
+
+  const downloadId = crypto.randomUUID();
+
+  // ── HEAD request for Content-Length (cached, like original) ──
+  let totalSize = 0;
+  const cached = state.fileSizeCache.get(directUrl);
+  if (cached && (Date.now() - cached.cachedAt) < 300000) {
+    totalSize = cached.size;
+  } else {
+    try {
+      const { stdout: headOut } = await curlImpersonate(['-s', '-L', '-I', directUrl]);
+      const clMatch = headOut.match(/content-length:\s*(\d+)/i);
+      if (clMatch) totalSize = parseInt(clMatch[1], 10);
+      if (totalSize > 1000) {
+        state.fileSizeCache.set(directUrl, { size: totalSize, cachedAt: Date.now() });
+      }
+    } catch (e) {
+      logStep('DOWNLOAD', `HEAD request failed: ${e.message}`);
+    }
+  }
+
+  // Spawn curl-impersonate to stream the file (no --limit-rate; throttled at app level)
+  const args = [
+    '--impersonate', 'chrome145',
+    '--compressed',
+    '-s', '-L',
+    '--connect-timeout', '15',
+    '--max-time', '3600',
+    '-o', '-',  // output to stdout
+    directUrl,
+  ];
+
+  const curl = spawn(CURL_PATH, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  // Track active download for concurrent limit enforcement + admin dashboard
+  state.activeDownloads.set(downloadId, {
+    filename,
+    userId: userId,
+    userRole: userRole,
+    bytes: 0,
+    started: Date.now(),
+    process: curl,
+  });
+
+  // Set response headers — RFC 5987 for Unicode filenames (Korean, etc.)
+  const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
+  const encodedName = encodeURIComponent(filename).replace(/'/g, '%27');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Accept-Ranges', 'none');
+  res.setHeader('X-Download-Id', downloadId);
+
+  if (totalSize > 0) {
+    res.setHeader('Content-Length', totalSize.toString());
+  }
+
+  let totalBytes = 0;
+
+  const isRegisteredUser = userId && typeof userId === 'number';
+
+  // ── Application-level speed throttle (replaces curl --limit-rate) ──
+  const speedLimit = getSpeedLimit(userRole);
+  const throttle = new ThrottleStream(speedLimit);
+
+  // Pipe: curl stdout → throttle → manual write to res
+  // (Using manual 'data'/'end' instead of pipe() so we can track bytes)
+  curl.stdout.pipe(throttle);
+
+  throttle.on('data', (chunk) => {
+    totalBytes += chunk.length;
+    const dl = state.activeDownloads.get(downloadId);
+    if (dl) dl.bytes = totalBytes;
+    res.write(chunk);
+  });
+
+  throttle.on('end', () => {
+    res.end();
+  });
+
+  curl.on('close', (code) => {
+    const dlInfo = state.activeDownloads.get(downloadId);
+    const started = dlInfo?.started || Date.now();
+    state.activeDownloads.delete(downloadId);
+
+    const status = code === 0 ? 'complete' : 'failed';
+
+    // Record in download_history (only for registered users with numeric ID)
+    if (isRegisteredUser) {
+      try {
+        const db = getDb();
+        const duration = Date.now() - started;
+        db.prepare(`
+          INSERT INTO download_history (user_id, filename, file_size, status, duration_ms)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(userId, filename, totalBytes, status, duration);
+      } catch (e) {
+        logger.warn(`Failed to log download: ${e.message}`);
+      }
+    }
+
+    if (code === 0) {
+      logStep('DOWNLOAD', `✓ Proxy complete: ${filename} (${formatBytesServer(totalBytes)}) [${userRole}]`);
+    } else {
+      logger.warn(`Proxy download failed: ${filename} (exit code ${code})`);
+    }
+  });
+
+  curl.on('error', (err) => {
+    state.activeDownloads.delete(downloadId);
+    throttle.destroy();
+    logger.error(`Proxy download error: ${err.message}`);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Download stream failed' });
+    }
+  });
+
+  // Clean up if client disconnects
+  req.on('close', () => {
+    if (curl && !curl.killed) {
+      curl.kill('SIGTERM');
+      throttle.destroy();
+      state.activeDownloads.delete(downloadId);
+
+      logStep('DOWNLOAD', `Client disconnected, cancelled: ${filename} (${formatBytesServer(totalBytes)} transferred) [${userRole}]`);
+    }
+  });
+});
+
+// ================================================================
+// POST /api/cloud/start  — Start a cloud download to server disk
+// ================================================================
+cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
+  const { url, filename: requestedFilename, totalSize: providedSize } = req.body;
+
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ error: 'url is required' });
+  }
+
+  // Determine filename
+  let filename = requestedFilename;
+  if (!filename) {
+    try {
+      const urlObj = new URL(url);
+      filename = decodeURIComponent(urlObj.pathname.split('/').pop()) || 'download';
+    } catch {
+      filename = 'download';
+    }
+  }
+
+  // Sanitize filename
+  filename = filename.replace(/[<>:"/\\|?*]/g, '_').substring(0, 200);
+
+  // Get file size via HEAD if not provided
+  let totalSize = providedSize ? parseInt(providedSize) : null;
+  if (!totalSize) {
+    try {
+      const { stdout } = await curlImpersonate([
+        '-s', '-I', '--compressed',
+        '--connect-timeout', '10',
+        '--max-time', '15',
+        url,
+      ]);
+      const match = stdout.match(/content-length:\s*(\d+)/i);
+      if (match) totalSize = parseInt(match[1], 10);
+    } catch {
+      // Continue without file size — we'll track it during download
+    }
+  }
+
+  // ── Check cloud file size limit per role ──
+  const cloudMaxFile = CLOUD_FILE_LIMITS[req.user.role] ?? 0;
+  if (cloudMaxFile > 0 && totalSize && totalSize > cloudMaxFile) {
+    return res.status(413).json({
+      error: `File too large for cloud download: ${formatBytesServer(totalSize)} exceeds your ${formatBytesServer(cloudMaxFile)} limit`,
+      fileSizeBytes: totalSize,
+      maxCloudFileBytes: cloudMaxFile,
+      upgrade: req.user.role === 'vip' ? 'Nâng cấp PRO để Cloud Download tới 30GB/file' : null,
+    });
+  }
+
+  // ── Check cloud daily quota (total cloud bandwidth used today) ──
+  // CLOUD_FILE_LIMITS doubles as daily cloud quota: VIP=15GB/day, PRO=30GB/day
+  if (cloudMaxFile > 0) {
+    const db = getDb();
+    const today = new Date().toISOString().substring(0, 10);
+    const cloudUsedToday = db.prepare(`
+      SELECT COALESCE(SUM(file_size), 0) AS total
+      FROM download_history
+      WHERE user_id = ? AND date(created_at) = ? AND status = 'complete'
+    `).get(req.user.id, today)?.total || 0;
+
+    // Also count currently active cloud sessions for this user
+    let activeCloudBytes = 0;
+    for (const [, sess] of state.cloudSessions) {
+      if (sess.userId === req.user.id && ['downloading', 'pending', 'queued'].includes(sess.status)) {
+        activeCloudBytes += sess.totalSize || 0;
+      }
+    }
+
+    const totalCloudUsage = cloudUsedToday + activeCloudBytes + (totalSize || 0);
+    if (totalCloudUsage > cloudMaxFile) {
+      const usedFmt = formatBytesServer(cloudUsedToday + activeCloudBytes);
+      const limitFmt = formatBytesServer(cloudMaxFile);
+      const remainFmt = formatBytesServer(Math.max(0, cloudMaxFile - cloudUsedToday - activeCloudBytes));
+      return res.status(429).json({
+        error: `Cloud download quota exceeded: ${usedFmt} used of ${limitFmt} daily limit (${remainFmt} remaining)`,
+        cloudUsedToday: cloudUsedToday + activeCloudBytes,
+        cloudDailyLimit: cloudMaxFile,
+        cloudRemaining: Math.max(0, cloudMaxFile - cloudUsedToday - activeCloudBytes),
+        upgrade: req.user.role === 'vip' ? 'Nâng cấp PRO để Cloud Download tới 30GB/ngày' : 'Đã dùng hết cloud quota hôm nay. Quota sẽ reset lúc 00:00',
+      });
+    }
+  }
+
+  // Create session
+  const sessionId = crypto.randomUUID();
+  // Use filename directly (like original) — no sessionId prefix
+  const filePath = path.join(DOWNLOADS_DIR, filename);
+
+  const session = {
+    id: sessionId,
+    userId: req.user.id,
+    userRole: req.user.role,
+    url,
+    filename,
+    filePath,
+    totalSize: totalSize || 0,
+    downloadedSize: 0,
+    status: 'pending',    // pending → downloading → complete | failed | paused | cancelled
+    process: null,
+    speed: 0,
+    startedAt: Date.now(),
+    lastUpdate: Date.now(),
+    error: null,
+  };
+
+  state.cloudSessions.set(sessionId, session);
+
+  // Check disk space before starting
+  const diskCheck = checkDiskSpace(totalSize || 0);
+  if (!diskCheck.ok) {
+    logStep('CLOUD', `✗ Rejected: not enough disk space (${formatBytes(diskCheck.currentSize)} / ${formatBytes(diskCheck.maxSize)}, need ${formatBytes(totalSize || 0)})`);
+    return res.status(507).json({
+      error: 'Server storage is full. Please try again later.',
+      currentUsage: formatBytes(diskCheck.currentSize),
+      maxStorage: formatBytes(diskCheck.maxSize),
+      available: formatBytes(diskCheck.available),
+    });
+  }
+
+  // Check concurrent limit
+  if (state.activeCloudDownloads >= state.MAX_CONCURRENT) {
+    session.status = 'queued';
+    state.downloadQueue.push(sessionId);
+    logStep('CLOUD', `Queued: ${filename} (${state.downloadQueue.length} in queue)`);
+
+    return res.json({
+      id: sessionId,
+      filename,
+      status: 'queued',
+      totalSize: totalSize || 0,
+      queuePosition: state.downloadQueue.length,
+    });
+  }
+
+  // Start download immediately
+  startCloudDownload(session);
+
+  logStep('CLOUD', `Started: ${filename} (${formatBytesServer(totalSize || 0)}) | Disk: ${formatBytes(diskCheck.currentSize)} / ${formatBytes(diskCheck.maxSize)}`);
+
+  return res.json({
+    id: sessionId,
+    filename,
+    status: 'downloading',
+    totalSize: totalSize || 0,
+  });
+});
+
+/**
+ * Start a cloud download session (spawn curl-impersonate).
+ * @param {Object} session - Cloud session object from cloudSessions Map
+ */
+function startCloudDownload(session) {
+  state.activeCloudDownloads++;
+  session.status = 'downloading';
+  session.startedAt = Date.now();
+
+  const args = [
+    '--impersonate', 'chrome145',
+    '--compressed',
+    '-s', '-L',
+    '--connect-timeout', '15',
+    '--max-time', '3600', // 1 hour max
+    '-o', session.filePath,
+  ];
+
+  // Resume support
+  if (session.downloadedSize > 0) {
+    args.push('-C', '-');
+  }
+
+  // NOTE: Cloud downloads are restricted to VIP/PRO/Admin by proxyAccessOnly middleware.
+  // Speed limiting is handled at the application level for proxy downloads only.
+  // Cloud downloads write directly to disk, so no throttle needed here.
+
+  args.push(session.url);
+
+  const curl = spawn(CURL_PATH, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  session.process = curl;
+
+  curl.on('close', (code) => {
+    state.activeCloudDownloads = Math.max(0, state.activeCloudDownloads - 1);
+    session.process = null;
+
+    if (code === 0) {
+      // Verify downloaded file
+      try {
+        const stat = fs.statSync(session.filePath);
+        session.downloadedSize = stat.size;
+        session.status = 'complete';
+        logStep('CLOUD', `✓ Complete: ${session.filename} (${formatBytesServer(stat.size)})`);
+      } catch {
+        session.status = 'failed';
+        session.error = 'File not found after download';
+      }
+    } else if (session.status !== 'paused' && session.status !== 'cancelled') {
+      session.status = 'failed';
+      session.error = 'Download failed';
+      logger.warn(`Cloud download failed: ${session.filename} (exit ${code})`);
+    }
+
+    // Record in download_history
+    const db = getDb();
+    db.prepare(`
+      INSERT INTO download_history (user_id, filename, file_size, status, duration_ms)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      session.userId,
+      session.filename,
+      session.downloadedSize,
+      session.status,
+      Date.now() - session.startedAt
+    );
+
+    // Update user bandwidth
+    if (session.downloadedSize > 0) {
+      db.prepare('UPDATE users SET bandwidth_used = bandwidth_used + ? WHERE id = ?')
+        .run(session.downloadedSize, session.userId);
+    }
+
+    // Process queue
+    processDownloadQueue();
+
+    // Auto-cleanup completed/failed sessions after 5 minutes
+    if (session.status === 'complete' || session.status === 'failed') {
+      setTimeout(() => {
+        state.cloudSessions.delete(session.id);
+      }, 5 * 60 * 1000);
+    }
+  });
+
+  curl.on('error', (err) => {
+    state.activeCloudDownloads = Math.max(0, state.activeCloudDownloads - 1);
+    session.process = null;
+    session.status = 'failed';
+    session.error = 'Download failed';
+    logger.error(`Cloud download error: ${err.message}`);
+    processDownloadQueue();
+  });
+}
+
+/**
+ * Process the download queue — start next download if under concurrent limit.
+ */
+function processDownloadQueue() {
+  while (state.downloadQueue.length > 0 && state.activeCloudDownloads < state.MAX_CONCURRENT) {
+    const nextId = state.downloadQueue.shift();
+    const session = state.cloudSessions.get(nextId);
+
+    if (session && session.status === 'queued') {
+      logStep('CLOUD', `Dequeued: ${session.filename}`);
+      startCloudDownload(session);
+    }
+  }
+}
+
+// ================================================================
+// GET /api/cloud/:id/progress  — SSE progress stream
+// Auth: accepts ?token= query param (EventSource can't send headers)
+// ================================================================
+cloudRouter.get('/:id/progress', (req, res) => {
+  const sessionId = req.params.id;
+  const session = state.cloudSessions.get(sessionId);
+
+  if (!session) {
+    return res.status(404).json({ error: 'Session not found' });
+  }
+
+  // Auth: try Bearer header first, then ?token= query param
+  let userId = null;
+  let userRole = 'guest';
+
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    try {
+      const { verifyAccessToken } = require('../auth/jwt');
+      const decoded = verifyAccessToken(authHeader.slice(7));
+      userId = decoded.id;
+      userRole = decoded.role;
+    } catch { /* ignore */ }
+  }
+
+  if (!userId && req.query.token) {
+    try {
+      const { verifyAccessToken } = require('../auth/jwt');
+      const decoded = verifyAccessToken(req.query.token);
+      userId = decoded.id;
+      userRole = decoded.role;
+    } catch { /* ignore */ }
+  }
+
+  if (!userId) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+
+  // Only owner or admin can see progress
+  if (session.userId !== userId && userRole !== 'admin') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  // Set up SSE
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  let lastSize = 0;
+  let lastTime = Date.now();
+
+  const interval = setInterval(() => {
+    // Get current file size
+    let currentSize = 0;
+    try {
+      if (fs.existsSync(session.filePath)) {
+        currentSize = fs.statSync(session.filePath).size;
+      }
+    } catch {
+      currentSize = session.downloadedSize || 0;
+    }
+
+    session.downloadedSize = currentSize;
+
+    // Calculate speed (bytes/sec)
+    const now = Date.now();
+    const elapsed = (now - lastTime) / 1000;
+    const speed = elapsed > 0 ? Math.round((currentSize - lastSize) / elapsed) : 0;
+    lastSize = currentSize;
+    lastTime = now;
+    session.speed = speed;
+
+    // Calculate progress & ETA
+    const totalSize = session.totalSize || 0;
+    const progress = totalSize > 0 ? Math.min(100, Math.round((currentSize / totalSize) * 10000) / 100) : 0;
+    const remaining = totalSize > 0 ? totalSize - currentSize : 0;
+    const eta = speed > 0 ? Math.round(remaining / speed) : null;
+
+    if (session.status === 'complete') {
+      const data = JSON.stringify({
+        type: 'complete',
+        filename: session.filename,
+        bytes: currentSize,
+        formattedSize: formatBytesServer(currentSize),
+        duration: Date.now() - session.startedAt,
+      });
+      res.write(`data: ${data}\n\n`);
+      clearInterval(interval);
+      res.end();
+      return;
+    }
+
+    if (session.status === 'failed' || session.status === 'cancelled') {
+      const data = JSON.stringify({
+        type: 'error',
+        status: session.status,
+        message: session.error || session.status,
+        bytes: currentSize,
+      });
+      res.write(`data: ${data}\n\n`);
+      clearInterval(interval);
+      res.end();
+      return;
+    }
+
+    // Progress update
+    const data = JSON.stringify({
+      type: 'progress',
+      status: session.status,
+      progress,
+      downloadedSize: currentSize,
+      totalSize,
+      formattedDownloaded: formatBytesServer(currentSize),
+      formattedTotal: formatBytesServer(totalSize),
+      speed,
+      formattedSpeed: formatBytesServer(speed) + '/s',
+      eta,
+      formattedEta: eta !== null ? formatEta(eta) : null,
+    });
+    res.write(`data: ${data}\n\n`);
+  }, 1000);
+
+  // Client disconnect
+  req.on('close', () => {
+    clearInterval(interval);
+  });
+});
+
+/**
+ * Format seconds to human-readable ETA string.
+ */
+function formatEta(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return `${h}h ${m}m`;
+}
+
+// ================================================================
+// POST /api/cloud/:id/control  — Pause/Resume/Cancel
+// ================================================================
+cloudRouter.post('/:id/control', authRequired, proxyAccessOnly, (req, res) => {
+  const sessionId = req.params.id;
+  const { action } = req.body;
+  const session = state.cloudSessions.get(sessionId);
+
+  if (!session) {
+    return res.status(404).json({ error: 'Session not found' });
+  }
+
+  // Only owner or admin
+  if (session.userId !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  if (!['pause', 'resume', 'cancel'].includes(action)) {
+    return res.status(400).json({ error: 'action must be pause, resume, or cancel' });
+  }
+
+  switch (action) {
+    case 'pause': {
+      if (session.status !== 'downloading') {
+        return res.status(400).json({ error: 'Can only pause an active download' });
+      }
+
+      // Get current size before killing
+      try {
+        if (fs.existsSync(session.filePath)) {
+          session.downloadedSize = fs.statSync(session.filePath).size;
+        }
+      } catch { /* ignore */ }
+
+      // Kill the curl process
+      if (session.process && !session.process.killed) {
+        session.status = 'paused'; // Set before kill so close handler doesn't mark as failed
+        session.process.kill('SIGTERM');
+      } else {
+        session.status = 'paused';
+      }
+
+      logStep('CLOUD', `Paused: ${session.filename} at ${formatBytesServer(session.downloadedSize)}`);
+      return res.json({ id: sessionId, status: 'paused', downloadedSize: session.downloadedSize });
+    }
+
+    case 'resume': {
+      if (session.status !== 'paused') {
+        return res.status(400).json({ error: 'Can only resume a paused download' });
+      }
+
+      // Check concurrent limit
+      if (state.activeCloudDownloads >= state.MAX_CONCURRENT) {
+        session.status = 'queued';
+        state.downloadQueue.push(sessionId);
+        return res.json({ id: sessionId, status: 'queued', queuePosition: state.downloadQueue.length });
+      }
+
+      startCloudDownload(session);
+      logStep('CLOUD', `Resumed: ${session.filename} from ${formatBytesServer(session.downloadedSize)}`);
+      return res.json({ id: sessionId, status: 'downloading' });
+    }
+
+    case 'cancel': {
+      // Kill process if running
+      if (session.process && !session.process.killed) {
+        session.status = 'cancelled'; // Set before kill
+        session.process.kill('SIGTERM');
+      } else {
+        session.status = 'cancelled';
+      }
+
+      // Remove from queue if queued
+      const queueIdx = state.downloadQueue.indexOf(sessionId);
+      if (queueIdx !== -1) {
+        state.downloadQueue.splice(queueIdx, 1);
+      }
+
+      // Delete partial file
+      try {
+        if (fs.existsSync(session.filePath)) {
+          fs.unlinkSync(session.filePath);
+        }
+      } catch (err) {
+        logger.warn(`Failed to delete partial file: ${err.message}`);
+      }
+
+      logStep('CLOUD', `Cancelled: ${session.filename}`);
+
+      // Remove session from active map so it disappears from list
+      // Give the process 'close' handler time to run first (for history recording)
+      setTimeout(() => {
+        state.cloudSessions.delete(sessionId);
+      }, 3000);
+
+      return res.json({ id: sessionId, status: 'cancelled' });
+    }
+  }
+});
+
+// ================================================================
+// GET /api/cloud/list  — List cloud download sessions
+// ================================================================
+cloudRouter.get('/list', authRequired, proxyAccessOnly, (req, res) => {
+  const sessions = [];
+
+  for (const [id, session] of state.cloudSessions) {
+    // Only owner sees their own sessions; admin sees all
+    if (session.userId !== req.user.id && req.user.role !== 'admin') {
+      continue;
+    }
+
+    // Update downloaded size for active sessions
+    if (session.status === 'downloading') {
+      try {
+        if (fs.existsSync(session.filePath)) {
+          session.downloadedSize = fs.statSync(session.filePath).size;
+        }
+      } catch { /* ignore */ }
+    }
+
+    sessions.push({
+      id,
+      filename: session.filename,
+      status: session.status,
+      totalSize: session.totalSize,
+      downloadedSize: session.downloadedSize,
+      formattedTotal: formatBytesServer(session.totalSize),
+      formattedDownloaded: formatBytesServer(session.downloadedSize),
+      progress: session.totalSize > 0
+        ? Math.round((session.downloadedSize / session.totalSize) * 10000) / 100
+        : 0,
+      speed: session.speed,
+      formattedSpeed: formatBytesServer(session.speed) + '/s',
+      startedAt: new Date(session.startedAt).toISOString(),
+      error: session.error,
+      userId: req.user.role === 'admin' ? session.userId : undefined,
+    });
+  }
+
+  return res.json({
+    sessions,
+    total: sessions.length,
+    active: state.activeCloudDownloads,
+    maxConcurrent: state.MAX_CONCURRENT,
+    queued: state.downloadQueue.length,
+  });
+});
+
+// ================================================================
+// GET /api/cloud/:id/file  — Serve completed cloud download file
+// Auth: owner or admin only
+// ================================================================
+cloudRouter.get('/:id/file', authRequired, proxyAccessOnly, (req, res) => {
+  const sessionId = req.params.id;
+  const session = state.cloudSessions.get(sessionId);
+
+  if (!session) {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+
+  // Only owner or admin
+  if (session.userId !== req.user.id && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  if (session.status !== 'complete') {
+    return res.status(400).json({ error: 'Download is not complete yet', status: session.status });
+  }
+
+  // Check file exists
+  if (!fs.existsSync(session.filePath)) {
+    return res.status(404).json({ error: 'File has been cleaned up. Please download again.' });
+  }
+
+  // Stream the file with proper headers
+  const stat = fs.statSync(session.filePath);
+  const safeName = session.filename.replace(/[^\x20-\x7E]/g, '_');
+  const encodedName = encodeURIComponent(session.filename).replace(/'/g, '%27');
+
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Length', stat.size.toString());
+
+  const stream = fs.createReadStream(session.filePath);
+  stream.pipe(res);
+
+  stream.on('error', (err) => {
+    logger.error(`Cloud file serve error: ${err.message}`);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to serve file' });
+    }
+  });
+});
+
+module.exports = { proxyRouter, cloudRouter };

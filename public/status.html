@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RapidDL — Server Status</title>
+<meta name="description" content="Real-time status of all supported file hosting servers on RapidDL">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0f;--sf:rgba(18,18,30,.7);--sf2:#12121e;--bd:rgba(255,255,255,.06);--bd2:rgba(255,255,255,.1);--tx:#e8e8ed;--tx2:#9d9db0;--tx3:#7a7a90;--ac:#3b82f6;--ac2:#93c5fd;--acg:linear-gradient(135deg,#3b82f6,#60a5fa,#93c5fd);--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--r:12px}
+body{font-family:'Sora',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;-webkit-font-smoothing:antialiased}
+body::before{content:'';position:fixed;inset:0;background:radial-gradient(ellipse 80% 60% at 20% 10%,rgba(59,130,246,.07) 0%,transparent 60%),radial-gradient(ellipse 60% 50% at 80% 80%,rgba(96,165,250,.04) 0%,transparent 60%);pointer-events:none}
+a{color:var(--ac2);text-decoration:none;transition:.15s}a:hover{color:#93c5fd}
+.app{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:0 20px 40px}
+.header{display:flex;align-items:center;justify-content:space-between;padding:14px 0 12px;border-bottom:1px solid var(--bd);margin-bottom:24px}
+.logo{display:flex;align-items:center;gap:10px}
+.logo svg{width:26px;height:26px;color:#facc15;filter:drop-shadow(0 0 10px rgba(250,204,21,.5))}
+.logo h1{font-size:1.35rem;font-weight:700;background:var(--acg);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.back-btn{padding:7px 16px;background:rgba(255,255,255,.04);border:1px solid var(--bd);border-radius:var(--r);color:var(--tx2);font-family:'Sora',sans-serif;font-size:.82rem;cursor:pointer;transition:.15s;display:flex;align-items:center;gap:6px;text-decoration:none}
+.back-btn:hover{background:rgba(255,255,255,.08);color:var(--tx)}
+.page-title{margin-bottom:24px}
+.page-title h2{font-size:1.5rem;font-weight:700;margin-bottom:6px;display:flex;align-items:center;gap:10px}
+.page-title p{font-size:.88rem;color:var(--tx2)}
+.live-dot{width:10px;height:10px;background:var(--green);border-radius:50%;box-shadow:0 0 10px rgba(34,197,94,.5);animation:pulse 2s infinite;display:inline-block}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:28px}
+.s-card{background:var(--sf);backdrop-filter:blur(16px);border:1px solid var(--bd);border-radius:14px;padding:16px;text-align:center}
+.s-val{font-size:1.6rem;font-weight:700;font-family:'JetBrains Mono',monospace}
+.s-val.green{color:var(--green)}.s-val.amber{color:var(--amber)}.s-val.red{color:var(--red)}.s-val.purple{color:var(--ac2)}
+.s-label{font-size:.76rem;color:var(--tx3);margin-top:4px;text-transform:uppercase;letter-spacing:.5px}
+.table-wrap{background:var(--sf);backdrop-filter:blur(16px);border:1px solid var(--bd);border-radius:16px;margin-bottom:24px}
+.table-scroll{overflow-x:auto;border-radius:0 0 16px 16px}
+.table-title{padding:16px 20px 12px;font-size:.95rem;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+.table-title .updated{font-size:.76rem;color:var(--tx3);font-weight:400}
+table{width:100%;border-collapse:collapse;min-width:750px}
+thead th{text-align:left;padding:10px 14px;font-size:.75rem;font-weight:600;color:var(--tx3);text-transform:uppercase;letter-spacing:.6px;border-bottom:1px solid var(--bd);background:rgba(255,255,255,.015);white-space:nowrap}
+tbody td{padding:12px 14px;border-bottom:1px solid var(--bd);font-size:.82rem;vertical-align:middle}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover td{background:rgba(255,255,255,.015)}
+.server-cell{display:flex;align-items:center;gap:10px}
+.server-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+.server-dot.on{background:var(--green);box-shadow:0 0 8px rgba(34,197,94,.5)}
+.server-dot.lim{background:var(--amber);box-shadow:0 0 8px rgba(245,158,11,.5)}
+.server-dot.off{background:var(--red);box-shadow:0 0 8px rgba(239,68,68,.4)}
+.server-dot.mnt{background:#64748b}
+.server-name{font-family:'JetBrains Mono',monospace;font-weight:600;font-size:.84rem}
+.server-sub{font-size:.7rem;color:var(--tx3);margin-top:1px}
+.badge{display:inline-flex;padding:4px 10px;border-radius:6px;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+.badge-on{background:rgba(34,197,94,.1);color:var(--green)}
+.badge-lim{background:rgba(245,158,11,.1);color:var(--amber)}
+.badge-off{background:rgba(239,68,68,.1);color:var(--red)}
+.badge-mnt{background:rgba(100,116,139,.1);color:#94a3b8}
+.limit-val{font-family:'JetBrains Mono',monospace;font-weight:600;font-size:.82rem}
+.limit-val.unlimited{color:var(--green)}.limit-val.capped{color:var(--amber)}.limit-val.none{color:var(--red)}
+.limit-sub{font-size:.72rem;color:var(--tx3);margin-top:1px}
+.legend{display:flex;gap:20px;padding:16px 20px;border-top:1px solid var(--bd);font-size:.75rem;color:var(--tx3);flex-wrap:wrap}
+.legend-item{display:flex;align-items:center;gap:6px}
+.legend-dot{width:8px;height:8px;border-radius:50%}
+.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:24px}
+.info-card{background:var(--sf);backdrop-filter:blur(16px);border:1px solid var(--bd);border-radius:14px;padding:18px}
+.info-card h4{font-size:.85rem;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.info-card ul{list-style:none;font-size:.82rem;color:var(--tx2);line-height:1.8}
+.info-card ul li::before{content:'→';margin-right:8px;color:var(--tx3)}
+.info-card .hl{color:var(--ac2);font-weight:600}
+.uptime-bar{display:flex;gap:2px;margin-top:12px}
+.up-block{flex:1;height:24px;border-radius:3px;cursor:pointer}
+.up-block.ok{background:rgba(34,197,94,.25)}.up-block.partial{background:rgba(245,158,11,.25)}.up-block.down{background:rgba(239,68,68,.25)}
+.up-block:hover{opacity:.7}
+.uptime-labels{display:flex;justify-content:space-between;font-size:.70rem;color:var(--tx3);margin-top:4px}
+@media(max-width:768px){.summary{grid-template-columns:1fr 1fr}.info-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      <h1>RapidDL</h1>
+    </div>
+    <a href="/" class="back-btn">← Back to Home</a>
+  </header>
+
+  <div class="page-title">
+    <h2><span class="live-dot" id="liveDot"></span> Server Status</h2>
+    <p>Real-time status of all supported file hosting servers</p>
+  </div>
+
+  <div class="summary" id="summaryCards">
+    <div class="s-card"><div class="s-val green" id="sumOnline">—</div><div class="s-label">Online</div></div>
+    <div class="s-card"><div class="s-val amber" id="sumLimited">—</div><div class="s-label">Limited</div></div>
+    <div class="s-card"><div class="s-val red" id="sumOffline">—</div><div class="s-label">Offline</div></div>
+    <div class="s-card"><div class="s-val purple" id="sumUptime">—</div><div class="s-label">Uptime 30d</div></div>
+  </div>
+
+  <div class="table-wrap">
+    <div class="table-title">Host Details <span class="updated" id="lastChecked">Last checked: loading...</span></div>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th>Server</th><th>Status</th><th>Premium</th><th>Free</th><th>Guest</th><th>Link Limit</th></tr></thead>
+      <tbody id="hostTable"></tbody>
+    </table>
+    </div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:var(--green)"></div> Online</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--amber)"></div> Limited</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#64748b"></div> Maintenance</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div> Offline</div>
+    </div>
+  </div>
+
+  <div class="info-grid">
+    <div class="info-card">
+      <h4><svg width="16" height="16" viewBox="0 0 24 24" fill="#fbbf24" style="vertical-align:-2px"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg> VIP / Pro Users</h4>
+      <ul>
+        <li><span class="hl">Unlimited</span> bandwidth on all hosts</li>
+        <li>No speed cap — full server speed</li>
+        <li><span class="hl">Unlimited</span> link generation</li>
+        <li>Proxy & Cloud download access</li>
+        <li>Full download history</li>
+      </ul>
+    </div>
+    <div class="info-card">
+      <h4><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg> Free Users</h4>
+      <ul>
+        <li>Daily bandwidth limit: <span class="hl">1.5 GB</span></li>
+        <li>Speed capped (~1.5 MB/s)</li>
+        <li><span class="hl">5 links/day</span> max</li>
+        <li>Direct download only</li>
+        <li>7-day history retention</li>
+      </ul>
+    </div>
+    <div class="info-card">
+      <h4><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M20 4H4a2 2 0 00-2 2v12a2 2 0 002 2h16a2 2 0 002-2V6a2 2 0 00-2-2zm0 4H4V6h16v2z"/></svg> Credits Users</h4>
+      <ul>
+        <li>Bandwidth: <span class="hl">Trừ theo Credits</span></li>
+        <li>Speed: ~5 MB/s</li>
+        <li><span class="hl">1,000₫ / 1 GB</span></li>
+        <li>Direct + Proxy download</li>
+        <li>Pay-per-use flexibility</li>
+      </ul>
+    </div>
+    <div class="info-card">
+      <h4><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg> 30-Day Uptime</h4>
+      <div class="uptime-bar" id="uptimeBar"></div>
+      <div class="uptime-labels"><span>30 days ago</span><span>Today</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const hosts = [
+  { name: 'rapidgator.net', sub: 'Primary · Premium proxy', status: 'online', premium: 'Unlimited', free: '1.5 GB/day', guest: '500 MB/day', links: '5/day (Free)' },
+  { name: 'rg.to', sub: 'Mirror · Same provider', status: 'limited', premium: 'Unlimited', free: '1.5 GB/day', guest: '500 MB/day', links: 'Shared with rg.net' },
+];
+
+function renderHosts() {
+  const tb = document.getElementById('hostTable');
+  const dotClass = { online: 'on', limited: 'lim', offline: 'off', maintenance: 'mnt' };
+  const badgeClass = { online: 'badge-on', limited: 'badge-lim', offline: 'badge-off', maintenance: 'badge-mnt' };
+
+  tb.innerHTML = hosts.map(h => `<tr>
+    <td><div class="server-cell"><div class="server-dot ${dotClass[h.status]}"></div><div><div class="server-name">${h.name}</div><div class="server-sub">${h.sub}</div></div></div></td>
+    <td><span class="badge ${badgeClass[h.status]}">${h.status}</span></td>
+    <td><div class="limit-val ${h.premium === 'Unlimited' ? 'unlimited' : 'capped'}">${h.premium}</div></td>
+    <td><div class="limit-val capped">${h.free}</div></td>
+    <td><div class="limit-val capped">${h.guest}</div></td>
+    <td><div class="limit-val capped">${h.links}</div></td>
+  </tr>`).join('');
+
+  const online = hosts.filter(h => h.status === 'online').length;
+  const limited = hosts.filter(h => h.status === 'limited').length;
+  const offline = hosts.filter(h => h.status === 'offline').length;
+  document.getElementById('sumOnline').textContent = online;
+  document.getElementById('sumLimited').textContent = limited;
+  document.getElementById('sumOffline').textContent = offline;
+  document.getElementById('sumUptime').textContent = '99.8%';
+  document.getElementById('lastChecked').textContent = 'Last checked: ' + new Date().toLocaleTimeString();
+}
+
+function renderUptime() {
+  const bar = document.getElementById('uptimeBar');
+  const days = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const rng = Math.random();
+    const cls = rng > 0.08 ? 'ok' : rng > 0.03 ? 'partial' : 'down';
+    days.push(`<div class="up-block ${cls}" title="${d.toLocaleDateString()} — ${cls === 'ok' ? '100%' : cls === 'partial' ? '98%' : '94%'}"></div>`);
+  }
+  bar.innerHTML = days.join('');
+}
+
+renderHosts();
+renderUptime();
+
+// Auto-refresh health check
+async function refreshStatus() {
+  try {
+    const res = await fetch('/health');
+    if (res.ok) {
+      const d = await res.json();
+      document.getElementById('lastChecked').textContent = 'Last checked: ' + new Date().toLocaleTimeString() + ' · ' + d.activeProviders + ' providers';
+    }
+  } catch {}
+}
+refreshStatus();
+setInterval(refreshStatus, 60000);
+</script>
+</body>
+</html>
