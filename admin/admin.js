@@ -666,7 +666,14 @@ async function healthCheckAll() {
 
     const checkedAt = s.checked_at ? fmtDateTime(s.checked_at) : '—';
 
-    let html = `<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;align-items:center">
+    const curlWarning = s.curl && s.curl.ok === false
+      ? `<div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--red);border-radius:8px;color:var(--red);font-size:.8rem">
+          ✕ curl-impersonate not usable: ${esc(s.curl.error || 'unknown error')}
+          <div style="color:var(--tx3);margin-top:4px">Binary: ${esc(s.curl.path || '?')} (source: ${esc(s.curl.source || '?')}) · target: ${esc(s.curl.target || '?')}</div>
+        </div>`
+      : '';
+
+    let html = `${curlWarning}<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;align-items:center">
       <div style="display:flex;gap:16px;flex:1;flex-wrap:wrap">
         <span><strong style="color:var(--green)">${s.mbl_ok || 0}✓</strong> / <strong style="color:var(--red)">${s.mbl_fail || 0}✕</strong> <span style="color:var(--tx3)">mblservices</span></span>
         <span><strong style="color:var(--green)">${s.dl_ok || 0}✓</strong> / <strong style="color:var(--red)">${s.dl_fail || 0}✕</strong> <span style="color:var(--tx3)">dl.mobilism</span></span>

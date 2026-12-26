@@ -27,6 +27,7 @@ const { getDb } = require('../db/database');
 const { logStep, logger } = require('../utils/logger');
 const state = require('../shared/state');
 const { curlImpersonate, formatBytesServer, CURL_PATH } = require('../shared/helpers');
+const { IMPERSONATE_TARGET, getProxyArgs, describeCurlError } = require('../shared/curlBinary');
 const { checkDiskSpace, formatBytes } = require('../utils/scheduler');
 
 /**
@@ -299,7 +300,8 @@ proxyRouter.get('/:filename', async (req, res) => {
 
   // Spawn curl-impersonate to stream the file (no --limit-rate; throttled at app level)
   const args = [
-    '--impersonate', 'chrome145',
+    '--impersonate', IMPERSONATE_TARGET,
+    ...getProxyArgs(),
     '--compressed',
     '-s', '-L',
     '--connect-timeout', '15',
@@ -310,6 +312,7 @@ proxyRouter.get('/:filename', async (req, res) => {
 
   const curl = spawn(CURL_PATH, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   // Track active download for concurrent limit enforcement + admin dashboard
@@ -388,7 +391,7 @@ proxyRouter.get('/:filename', async (req, res) => {
   curl.on('error', (err) => {
     state.activeDownloads.delete(downloadId);
     throttle.destroy();
-    logger.error(`Proxy download error: ${err.message}`);
+    logger.error(`Proxy download error: ${describeCurlError(err)}`);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Download stream failed' });
     }
@@ -566,7 +569,8 @@ function startCloudDownload(session) {
   session.startedAt = Date.now();
 
   const args = [
-    '--impersonate', 'chrome145',
+    '--impersonate', IMPERSONATE_TARGET,
+    ...getProxyArgs(),
     '--compressed',
     '-s', '-L',
     '--connect-timeout', '15',
@@ -587,6 +591,7 @@ function startCloudDownload(session) {
 
   const curl = spawn(CURL_PATH, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   session.process = curl;
@@ -646,8 +651,8 @@ function startCloudDownload(session) {
     state.activeCloudDownloads = Math.max(0, state.activeCloudDownloads - 1);
     session.process = null;
     session.status = 'failed';
-    session.error = 'Download failed';
-    logger.error(`Cloud download error: ${err.message}`);
+    session.error = describeCurlError(err);
+    logger.error(`Cloud download error: ${describeCurlError(err)}`);
     processDownloadQueue();
   });
 }

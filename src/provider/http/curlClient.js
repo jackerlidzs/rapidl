@@ -12,6 +12,12 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { logger } = require('../../utils/logger');
+const {
+  CURL_PATH,
+  IMPERSONATE_TARGET,
+  getProxyArgs,
+  describeCurlError,
+} = require('../../shared/curlBinary');
 
 const BASE_URL = 'https://forum.mobilism.me';
 
@@ -65,7 +71,8 @@ function getCookieFile() {
 function buildCommonArgs() {
   const cookieFile = getCookieFile();
   const args = [
-    '--impersonate', 'chrome145',
+    '--impersonate', IMPERSONATE_TARGET,
+    ...getProxyArgs(),
     '--compressed',
     '--cookie', cookieFile,
     '--cookie-jar', cookieFile,
@@ -91,12 +98,13 @@ function buildCommonArgs() {
  */
 function executeCurl(args) {
   return new Promise((resolve, reject) => {
-    const bin = process.env.CURLIMPERSONATE_PATH || 'curl-impersonate-chrome';
+    const bin = CURL_PATH;
     logger.debug(`Executing: ${bin} [${args.length} args]`);
 
     const child = spawn(bin, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       timeout: 35000,
+      windowsHide: true,
     });
 
     const stdoutChunks = [];
@@ -106,7 +114,7 @@ function executeCurl(args) {
     child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
 
     child.on('error', (err) => {
-      reject(new Error(`curl-impersonate spawn error: ${err.message}`));
+      reject(new Error(`curl-impersonate spawn error: ${describeCurlError(err)}`));
     });
 
     child.on('close', (code) => {

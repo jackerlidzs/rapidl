@@ -221,6 +221,23 @@ async function startup() {
     logStep('STARTUP', 'Initializing scheduler...');
     initScheduler(db);
 
+    // 2.5. Validate curl-impersonate binary (required for Mobilism + downloads)
+    logStep('STARTUP', 'Checking curl-impersonate...');
+    try {
+      const { validateCurlBinary } = require('./src/shared/curlBinary');
+      const curlInfo = await validateCurlBinary();
+      if (curlInfo.ok) {
+        logStep('STARTUP', `✓ curl-impersonate: ${curlInfo.version}`);
+        logStep('STARTUP', `  binary: ${curlInfo.path} (${curlInfo.source})`);
+      } else {
+        logger.error(`✕ curl-impersonate is NOT usable: ${curlInfo.error}`);
+        logger.error(`  binary: ${curlInfo.path} (source: ${curlInfo.source})`);
+        logger.error(`  Fix: run "npm run setup:curl" or set CURLIMPERSONATE_PATH to a curl-impersonate binary that supports --impersonate ${curlInfo.target}`);
+      }
+    } catch (err) {
+      logger.error(`✕ curl-impersonate check failed: ${err.message}`);
+    }
+
     // 3. Provider pool — manual check via admin dashboard
 
     // 4. Startup cleanup — delete old cloud download files

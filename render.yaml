@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: starter            # gói trả phí, bắt buộc nếu dùng disk
     region: singapore
-    buildCommand: npm ci
+    buildCommand: "npm ci && node scripts/setup-curl-impersonate.js"
     startCommand: npm start
     healthCheckPath: /health
 
@@ -34,6 +34,19 @@ services:
         sync: false
       - key: TURNSTILE_SECRET_KEY   # kiểm tra tên trong src/utils/turnstile.js
         sync: false
+
+      # ─── curl-impersonate ───────────────────────────────────────
+      # Binary được tải tự động lúc build bởi scripts/setup-curl-impersonate.js
+      # vào bin/<platform>-<arch>/curl-impersonate (không commit vào Git).
+      # - CURLIMPERSONATE_PATH: bỏ trống để dùng binary trong bin/.
+      #   Chỉ đặt nếu muốn chỉ định binary khác (phải hỗ trợ --impersonate chrome145).
+      # - CURL_IMPERSONATE_TARGET: mặc định chrome145
+      # - CURL_PROXY: proxy chống Cloudflare nếu IP của Render bị chặn, ví dụ
+      #   http://user:pass@host:port hoặc socks5h://user:pass@host:port
+      - key: CURL_PROXY
+        sync: false
+      - key: CURL_IMPERSONATE_TARGET
+        value: chrome145
 
       # Thêm các biến còn lại trong file .env của bạn (JWT, SMTP, PayOS, Firecrawl...)
       # theo đúng tên mà code đang dùng, ví dụ:

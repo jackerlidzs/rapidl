@@ -8,3 +8,7 @@ downloads_bk/
 backups/
 *.pb
 *.rar
+
+# curl-impersonate binaries are downloaded by scripts/setup-curl-impersonate.js
+# (postinstall) for the current platform.
+bin/

@@ -54,6 +54,16 @@ d:\rapid\
 6. **Anti-spoofing** — 5 lớp: fingerprint, rate limit, CAPTCHA, XFF validation, cookie backup
 7. **Demo trước, migrate sau** — UI mockup trong `demo/`, tách CSS/JS khi production
 
+## 🧩 curl-impersonate (bắt buộc cho Mobilism/Rapidgator)
+- Binary được resolve trong `src/shared/curlBinary.js`:
+  `CURLIMPERSONATE_PATH` → `bin/<platform>-<arch>/curl-impersonate(.exe)` → `bin/` → `~/.cuimp` (Windows) → `PATH`.
+- `scripts/setup-curl-impersonate.js` tự tải lexiforest/curl-impersonate **v2.5.0**
+  (hỗ trợ `--impersonate chrome145`) khi `npm install` / `npm ci` và trong `render.yaml` `buildCommand`.
+  Binary cũ trong commit "add curl-impersonate" (curl 8.1.1 / v0.6.x, mode 0644) không dùng được nữa và đã bị xoá.
+- `bin/` không commit vào Git (xem `.gitignore`). Chi tiết + bảng biến môi trường: `docs/CURL_IMPERSONATE.md`.
+- Kiểm tra nhanh: `node tests/test-curl-binary.js` (đường dẫn, version, hỗ trợ `chrome145` hay không).
+- Nếu IP của Render bị Cloudflare chặn, đặt `CURL_PROXY` trên Render Dashboard.
+
 ## 📊 Implementation Phases
 
 | Phase | Mô tả | Status |

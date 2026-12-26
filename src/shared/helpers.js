@@ -8,8 +8,13 @@
 const { execFile } = require('child_process');
 const cheerio = require('cheerio');
 const state = require('./state');
+const {
+  CURL_PATH,
+  IMPERSONATE_TARGET,
+  getProxyArgs,
+  describeCurlError,
+} = require('./curlBinary');
 
-const CURL_PATH = process.env.CURLIMPERSONATE_PATH || 'curl-impersonate.exe';
 const SUPPORTED_HOSTS = (process.env.SUPPORTED_HOSTS || 'rapidgator.net,rg.to')
   .split(',').map(h => h.trim().toLowerCase());
 
@@ -24,20 +29,53 @@ function formatBytesServer(bytes) {
 }
 
 /**
- * Execute curl-impersonate with chrome145 impersonation
+ * Execute curl-impersonate with the configured impersonation target (chrome145 by default)
  * @param {string[]} args - curl arguments
  * @returns {Promise<{stdout: string, stderr: string}>}
  */
 function curlImpersonate(args) {
   return new Promise((resolve, reject) => {
-    execFile(CURL_PATH, ['--impersonate', 'chrome145', '--compressed', ...args], {
-      maxBuffer: 50 * 1024 * 1024,
-      timeout: 120000,
-    }, (err, stdout, stderr) => {
-      if (err && !stdout) return reject(err);
-      resolve({ stdout, stderr });
-    });
+    execFile(
+      CURL_PATH,
+      ['--impersonate', IMPERSONATE_TARGET, '--compressed', ...getProxyArgs(), ...args],
+      {
+        maxBuffer: 50 * 1024 * 1024,
+        timeout: 120000,
+        windowsHide: true,
+      },
+      (err, stdout, stderr) => {
+        if (err && !stdout) {
+          err.message = describeCurlError(err, stderr);
+          return reject(err);
+        }
+        resolve({ stdout, stderr });
+      }
+    );
   });
+}
+
+/**
+ * Detect an actual Cloudflare challenge/block page.
+ * Normal pages behind Cloudflare include a JSD script referencing
+ * `/cdn-cgi/challenge-platform/scripts/jsd/main.js`, so that string (and a
+ * bare mention of "cloudflare") must NOT be treated as a blocked request.
+ *
+ * @param {string} html
+ * @returns {boolean}
+ */
+function isCloudflareChallenge(html) {
+  if (!html) return false;
+  const lower = html.toLowerCase();
+  return (
+    lower.includes('just a moment') ||
+    lower.includes('_cf_chl_opt') ||
+    lower.includes('cf-browser-verification') ||
+    lower.includes('attention required! | cloudflare') ||
+    lower.includes('enable javascript and cookies to continue') ||
+    lower.includes('checking if the site connection is secure') ||
+    lower.includes('error 1020') ||
+    (lower.includes('<title>access denied') && lower.includes('cloudflare'))
+  );
 }
 
 /**
@@ -282,6 +320,7 @@ module.exports = {
   formatBytesServer,
   curlImpersonate,
   buildCookieString,
+  isCloudflareChallenge,
   extractFileInfo,
   extractDownloadLink,
   checkRapidgatorLink,

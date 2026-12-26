@@ -9,6 +9,8 @@
 const fs = require('fs');
 const { getDb } = require('../../db/database');
 const { logStep, logger } = require('../../utils/logger');
+const { validateCurlBinary } = require('../../shared/curlBinary');
+const { isCloudflareChallenge } = require('../../shared/helpers');
 
 const DL_MOBILISM_URL = 'https://dl.mobilism.org/amember/downloader/downloader/app/bindex3.php';
 const MBL_LOGIN_URL = 'https://mblservices.org/amember/login';
@@ -93,7 +95,7 @@ async function checkMblServices(username) {
     const lower = memberHtml.toLowerCase();
 
     // Check CF block
-    if (lower.includes('just a moment') || lower.includes('cloudflare')) {
+    if (isCloudflareChallenge(memberHtml)) {
       return { premium: false, plan: null, expiresAt: null, daysLeft: null, error: 'Cloudflare blocked' };
     }
 
@@ -171,7 +173,7 @@ async function checkDlMobilism(username) {
       return { authOk: true, rgAvailable: false, detail: 'Auth OK, RG upstream down' };
     if (lower.includes('no download link'))
       return { authOk: true, rgAvailable: null, detail: 'Auth OK' };
-    if (lower.includes('cloudflare') || lower.includes('just a moment'))
+    if (isCloudflareChallenge(stdout))
       return { authOk: false, rgAvailable: null, detail: 'Cloudflare blocked' };
 
     // If we got a decent response without error keywords, auth is likely OK
@@ -198,6 +200,16 @@ async function deepHealthCheck() {
   if (accounts.length === 0) {
     logStep('HEALTH', '⚠️ No provider accounts in pool');
     return { accounts: [], summary: { total: 0, mbl_ok: 0, dl_ok: 0, rg_available: false } };
+  }
+
+  // Validate the curl-impersonate binary first so a broken deployment shows the
+  // real cause instead of a per-account "Cloudflare blocked" mystery.
+  const curl = await validateCurlBinary();
+  if (curl.ok) {
+    logStep('HEALTH', `curl-impersonate: ✓ ${curl.version} (${curl.path})`);
+  } else {
+    logStep('HEALTH', `curl-impersonate: ✕ NOT usable — ${curl.error}`);
+    logStep('HEALTH', `  binary: ${curl.path} (source: ${curl.source})`);
   }
 
   logStep('HEALTH', `━━━ Deep Health Check: ${accounts.length} account(s) ━━━`);
@@ -273,6 +285,14 @@ async function deepHealthCheck() {
     dl_ok: dlOk,
     dl_fail: dlFail,
     rg_available: rgAvailable,
+    curl: {
+      ok: curl.ok,
+      path: curl.path,
+      source: curl.source,
+      version: curl.version,
+      target: curl.target,
+      error: curl.error,
+    },
     checked_at: new Date().toISOString(),
   };
 

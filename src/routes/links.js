@@ -50,12 +50,14 @@ const state = require('../shared/state');
 const {
   curlImpersonate,
   buildCookieString,
+  isCloudflareChallenge,
   extractFileInfo,
   extractDownloadLink,
   checkRapidgatorLink,
   formatBytesServer,
   isSupportedHost,
 } = require('../shared/helpers');
+const { isCurlSpawnError } = require('../shared/curlBinary');
 const { getActiveAccount, getAllPremiumAccounts } = require('../provider/pool/accountPool');
 const { verifyTurnstile, isTurnstileEnabled } = require('../utils/turnstile');
 
@@ -100,7 +102,12 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
 
   // Track if we got an upstream error (auth OK but RG unavailable)
   let upstreamError = false;
+  let cloudflareBlocked = false;
+  let lastError = null;
+  let lastShortResponse = null;
+  let curlSpawnFailed = false;
 
+  outer:
   for (const urlVariant of urlVariants) {
     for (const pass of passwords) {
       try {
@@ -129,7 +136,17 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
         const { stdout, stderr } = await curlImpersonate(args);
 
         if (!stdout || stdout.length < 100) {
+          lastShortResponse = `short response (${stdout ? stdout.length : 0} bytes)${stderr ? `: ${stderr.trim().substring(0, 150)}` : ''}`;
+          logStep('LINKS', `Empty/short Mobilism response (${stdout ? stdout.length : 0} bytes, pw: ${pwLabel}), trying next`);
           continue; // Try next password
+        }
+
+        // An actual Cloudflare challenge means the request never reached Mobilism.
+        // Trying another password or URL variant will not help.
+        if (isCloudflareChallenge(stdout)) {
+          logStep('LINKS', `✕ Cloudflare challenge from Mobilism (${account.username}, pw: ${pwLabel}, ${stdout.length} bytes)`);
+          cloudflareBlocked = true;
+          break outer;
         }
 
         // ── Detect Mobilism error messages BEFORE parsing links ──
@@ -199,12 +216,29 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
         logStep('LINKS', `No download link in response (${stdout.length} bytes, pw: ${pwLabel}), trying next`);
 
       } catch (err) {
+        lastError = err.message;
+        if (isCurlSpawnError(err)) curlSpawnFailed = true;
         logStep('LINKS', `Error with password ${pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw'}: ${err.message}`);
       }
     }
   }
 
   // Return specific error message depending on what happened
+  if (cloudflareBlocked) {
+    return {
+      success: false,
+      error: 'Mobilism request was blocked by Cloudflare (curl-impersonate missing/incompatible or server IP blocked). Check the curl-impersonate binary at startup.',
+      isCloudflare: true,
+    };
+  }
+
+  if (curlSpawnFailed) {
+    return {
+      success: false,
+      error: `curl-impersonate could not be started: ${lastError}`,
+    };
+  }
+
   if (upstreamError) {
     return {
       success: false,
@@ -213,7 +247,11 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
     };
   }
 
-  return { success: false, error: 'Mobilism auth failed or no download link found (tried all passwords)' };
+  const details = [lastError, lastShortResponse].filter(Boolean).join('; ');
+  return {
+    success: false,
+    error: `Mobilism auth failed or no download link found (tried all passwords)${details ? ` — last error: ${details}` : ''}`,
+  };
 }
 
 /**
