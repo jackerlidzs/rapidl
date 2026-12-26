@@ -108,8 +108,13 @@ app.use(express.json({ limit: '16kb' }));
 app.use(express.urlencoded({ limit: '16kb', extended: true }));
 app.use(cookieParser());
 
-// Static files with cache control
-const staticOpts = IS_PROD ? { maxAge: '1d', etag: true } : {};
+// Static files: always revalidate (ETag → 304 when unchanged).
+// A long max-age here meant a deploy could stay invisible in the browser for
+// up to a day (old app.js without new UI), so public assets use no-cache too.
+const staticOpts = {
+  etag: true,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+};
 app.use(express.static(path.join(__dirname, 'public'), staticOpts));
 // Admin dashboard must always revalidate so a deploy never mixes new HTML
 // with a stale cached admin.js (e.g. a new button whose handler is missing).
