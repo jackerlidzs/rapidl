@@ -70,6 +70,9 @@ module.exports = {
   // ─── Active proxy downloads (for tracking)
   activeDownloads: new Map(),      // downloadId → { filename, bytes, started }
 
+  // ─── Active inline media streams (video/audio preview, Range requests)
+  activeStreams: new Map(),        // streamId → { filename, userId, userRole, started, process }
+
   // ─── Guest quota tracking (in-memory, resets on restart)
   guestQuota: new Map(),           // 'guest_hash:YYYY-MM-DD' → links_used
 

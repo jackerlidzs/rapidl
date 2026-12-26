@@ -23,7 +23,26 @@ const DL_MOBILISM_URLS = [...new Set([
 const DL_MOBILISM_URL = DL_MOBILISM_URLS[0];
 const MBL_LOGIN_URL = 'https://mblservices.org/amember/login';
 const MBL_MEMBER_URL = 'https://mblservices.org/amember/member';
-const DL_PASSWORD = 'mobilism0000';
+const DEFAULT_DL_PASSWORD = 'mobilism0000';
+
+/**
+ * Build password candidates for Mobilism logins.
+ * Paid/premium accounts use their own Premium password; trial accounts use
+ * the shared 'mobilism0000' password, so try the stored password first and
+ * fall back to the trial password.
+ *
+ * @param {string|{username: string, password?: string}} accountOrUsername
+ * @returns {string[]}
+ */
+function getLoginPasswordCandidates(accountOrUsername) {
+  const stored = typeof accountOrUsername === 'string'
+    ? ''
+    : (accountOrUsername && typeof accountOrUsername.password === 'string' ? accountOrUsername.password : '');
+  const candidates = [];
+  if (stored) candidates.push(stored);
+  if (!candidates.includes(DEFAULT_DL_PASSWORD)) candidates.push(DEFAULT_DL_PASSWORD);
+  return candidates;
+}
 
 /**
  * Check pool health — quick DB-only check.
@@ -61,56 +80,77 @@ function checkPool() {
 /**
  * Check a single account on mblservices.org — login + parse premium/expiry.
  *
- * @param {string} username
- * @returns {Promise<{ premium: boolean, plan: string|null, expiresAt: string|null, daysLeft: number|null, error: string|null }>}
+ * Tries the account's stored password first (paid/premium accounts), then
+ * falls back to the shared 'mobilism0000' trial password.
+ *
+ * @param {string|{username: string, password?: string}} accountOrUsername
+ * @returns {Promise<{ loginOk: boolean, premium: boolean, plan: string|null, expiresAt: string|null, daysLeft: number|null, error: string|null }>}
  */
-async function checkMblServices(username) {
+async function checkMblServices(accountOrUsername) {
   const { curlImpersonate } = require('../../shared/helpers');
+  const username = typeof accountOrUsername === 'string' ? accountOrUsername : accountOrUsername.username;
+  const passwordCandidates = getLoginPasswordCandidates(accountOrUsername);
   const cookieFile = `./cookies/hc_mbl_${username}.txt`;
+  let lastError = null;
+  let memberHtml = '';
 
   try {
-    try { fs.unlinkSync(cookieFile); } catch {}
+    for (const password of passwordCandidates) {
+      try { fs.unlinkSync(cookieFile); } catch {}
 
-    // Step 1: Login
-    const loginBody = `amember_login=${encodeURIComponent(username)}&amember_pass=${encodeURIComponent(DL_PASSWORD)}&login_attempt_id=1`;
-    await curlImpersonate([
-      '-s', '--compressed', '-L',
-      '--connect-timeout', '15', '--max-time', '30',
-      '-X', 'POST',
-      '-H', 'Content-Type: application/x-www-form-urlencoded',
-      '-H', 'Origin: https://mblservices.org',
-      '-H', 'Referer: https://mblservices.org/amember/login',
-      '-c', cookieFile, '-b', cookieFile,
-      '-d', loginBody,
-      MBL_LOGIN_URL,
-    ]);
+      // Step 1: Login
+      const loginBody = `amember_login=${encodeURIComponent(username)}&amember_pass=${encodeURIComponent(password)}&login_attempt_id=1`;
+      await curlImpersonate([
+        '-s', '--compressed', '-L',
+        '--connect-timeout', '15', '--max-time', '30',
+        '-X', 'POST',
+        '-H', 'Content-Type: application/x-www-form-urlencoded',
+        '-H', 'Origin: https://mblservices.org',
+        '-H', 'Referer: https://mblservices.org/amember/login',
+        '-c', cookieFile, '-b', cookieFile,
+        '-d', loginBody,
+        MBL_LOGIN_URL,
+      ]);
 
-    // Step 2: GET member dashboard
-    const { stdout: memberHtml } = await curlImpersonate([
-      '-s', '--compressed', '-L',
-      '--connect-timeout', '15', '--max-time', '30',
-      '-H', 'Referer: https://mblservices.org/amember/login',
-      '-c', cookieFile, '-b', cookieFile,
-      MBL_MEMBER_URL,
-    ]);
+      // Step 2: GET member dashboard
+      const { stdout } = await curlImpersonate([
+        '-s', '--compressed', '-L',
+        '--connect-timeout', '15', '--max-time', '30',
+        '-H', 'Referer: https://mblservices.org/amember/login',
+        '-c', cookieFile, '-b', cookieFile,
+        MBL_MEMBER_URL,
+      ]);
 
-    try { fs.unlinkSync(cookieFile); } catch {}
+      try { fs.unlinkSync(cookieFile); } catch {}
 
-    if (!memberHtml || memberHtml.length < 200) {
-      return { premium: false, plan: null, expiresAt: null, daysLeft: null, error: 'Empty response' };
+      if (!stdout || stdout.length < 200) {
+        lastError = 'Empty response';
+        continue;
+      }
+
+      // Check CF block
+      if (isCloudflareChallenge(stdout)) {
+        lastError = 'Cloudflare blocked';
+        break;
+      }
+
+      const loginLower = stdout.toLowerCase();
+
+      // Check login failure
+      if (loginLower.includes('amember_login') && !loginLower.includes('logout')) {
+        lastError = 'Login failed';
+        continue;
+      }
+
+      memberHtml = stdout;
+      break;
+    }
+
+    if (!memberHtml) {
+      return { loginOk: false, premium: false, plan: null, expiresAt: null, daysLeft: null, error: lastError || 'Login failed' };
     }
 
     const lower = memberHtml.toLowerCase();
-
-    // Check CF block
-    if (isCloudflareChallenge(memberHtml)) {
-      return { premium: false, plan: null, expiresAt: null, daysLeft: null, error: 'Cloudflare blocked' };
-    }
-
-    // Check login failure
-    if (lower.includes('amember_login') && !lower.includes('logout')) {
-      return { premium: false, plan: null, expiresAt: null, daysLeft: null, error: 'Login failed' };
-    }
 
     // Parse: <strong>Premium Account 10 Day Trial</strong> - expires 04/18/26
     let premium = false;
@@ -136,76 +176,99 @@ async function checkMblServices(username) {
       premium = true;
     }
 
-    return { premium, plan, expiresAt, daysLeft, error: null };
+    return { loginOk: true, premium, plan, expiresAt, daysLeft, error: null };
   } catch (err) {
     try { fs.unlinkSync(cookieFile); } catch {}
-    return { premium: false, plan: null, expiresAt: null, daysLeft: null, error: err.message };
+    return { loginOk: false, premium: false, plan: null, expiresAt: null, daysLeft: null, error: err.message };
   }
 }
 
 /**
  * Check a single account on the Mobilism downloader — auth test only.
  * Tries every downloader hostname and skips Cloudflare challenge pages.
+ * Uses the account's stored password first, then falls back to 'mobilism0000'.
  *
- * @param {string} username
- * @returns {Promise<{ authOk: boolean, rgAvailable: boolean|null, detail: string, host?: string }>}
+ * @param {string|{username: string, password?: string}} accountOrUsername
+ * @returns {Promise<{ authOk: boolean, loginOk: boolean, rgAvailable: boolean|null, detail: string, host?: string }>}
  */
-async function checkDlMobilism(username) {
+async function checkDlMobilism(accountOrUsername) {
   const { curlImpersonate } = require('../../shared/helpers');
-  const postBody = `username=${encodeURIComponent(username)}&password=${encodeURIComponent(DL_PASSWORD)}`;
+  const username = typeof accountOrUsername === 'string' ? accountOrUsername : accountOrUsername.username;
+  const passwordCandidates = getLoginPasswordCandidates(accountOrUsername);
 
   let lastCloudflare = null;
+  let lastDetail = null;
+
   try {
     for (const dlUrl of DL_MOBILISM_URLS) {
       const dlOrigin = new URL(dlUrl).origin;
-      const { stdout } = await curlImpersonate([
-        '-s', '--compressed', '-L',
-        '--connect-timeout', '15', '--max-time', '30',
-        '-X', 'POST',
-        '-H', 'Content-Type: application/x-www-form-urlencoded',
-        '-H', `Origin: ${dlOrigin}`,
-        '-H', `Referer: ${dlUrl}`,
-        '-d', postBody,
-        dlUrl,
-      ]);
 
-      const lower = (stdout || '').toLowerCase();
+      for (const password of passwordCandidates) {
+        const postBody = `username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`;
+        const { stdout } = await curlImpersonate([
+          '-s', '--compressed', '-L',
+          '--connect-timeout', '15', '--max-time', '30',
+          '-X', 'POST',
+          '-H', 'Content-Type: application/x-www-form-urlencoded',
+          '-H', `Origin: ${dlOrigin}`,
+          '-H', `Referer: ${dlUrl}`,
+          '-d', postBody,
+          dlUrl,
+        ]);
 
-      if (isCloudflareChallenge(stdout)) {
-        const cf = getCloudflareChallengeInfo(stdout);
-        lastCloudflare = `${dlOrigin}: marker "${cf ? cf.marker : 'unknown'}"${cf && cf.title ? `, title "${cf.title}"` : ''}`;
-        continue; // Try the next downloader hostname
+        const lower = (stdout || '').toLowerCase();
+
+        if (isCloudflareChallenge(stdout)) {
+          const cf = getCloudflareChallengeInfo(stdout);
+          lastCloudflare = `${dlOrigin}: marker "${cf ? cf.marker : 'unknown'}"${cf && cf.title ? `, title "${cf.title}"` : ''}`;
+          break; // Try the next downloader hostname (password doesn't matter)
+        }
+
+        if (lower.includes('username or password is incorrect')) {
+          lastDetail = 'Wrong password';
+          continue; // Try the next password candidate
+        }
+        if (lower.includes("try 'mobilism0000'") || lower.includes("try &#39;mobilism0000&#39;")) {
+          lastDetail = 'Need mobilism0000 password';
+          continue; // Try the next password candidate
+        }
+        if (lower.includes('not a premium member'))
+          return { authOk: false, loginOk: true, rgAvailable: null, detail: 'Not premium', host: dlOrigin };
+        if (lower.includes('premium has expired') || lower.includes('account expired') || lower.includes('renew account'))
+          return { authOk: false, loginOk: true, rgAvailable: null, detail: 'Premium expired', host: dlOrigin };
+        if (lower.includes('account is not active'))
+          return { authOk: false, loginOk: true, rgAvailable: null, detail: 'Account not active', host: dlOrigin };
+        if (lower.includes('download-link not found') || lower.includes('rg temporarily not available') || lower.includes('temporarily not available'))
+          return { authOk: true, loginOk: true, rgAvailable: false, detail: 'Auth OK, RG upstream down', host: dlOrigin };
+        if (lower.includes('no download link'))
+          return { authOk: true, loginOk: true, rgAvailable: null, detail: 'Auth OK', host: dlOrigin };
+
+        // If we got a decent response without error keywords, auth is likely OK
+        if ((stdout || '').length > 500)
+          return { authOk: true, loginOk: true, rgAvailable: null, detail: 'Auth OK (unrecognized response)', host: dlOrigin };
+
+        lastDetail = `Unknown response (${(stdout || '').length} bytes)`;
+        break;
       }
+    }
 
-      if (lower.includes('username or password is incorrect'))
-        return { authOk: false, rgAvailable: null, detail: 'Wrong password', host: dlOrigin };
-      if (lower.includes('not a premium member'))
-        return { authOk: false, rgAvailable: null, detail: 'Not premium', host: dlOrigin };
-      if (lower.includes('premium has expired') || lower.includes('account expired') || lower.includes('renew account'))
-        return { authOk: false, rgAvailable: null, detail: 'Premium expired', host: dlOrigin };
-      if (lower.includes('account is not active'))
-        return { authOk: false, rgAvailable: null, detail: 'Account not active', host: dlOrigin };
-      if (lower.includes("try 'mobilism0000'") || lower.includes("try &#39;mobilism0000&#39;"))
-        return { authOk: false, rgAvailable: null, detail: 'Need mobilism0000 password', host: dlOrigin };
-      if (lower.includes('download-link not found') || lower.includes('rg temporarily not available') || lower.includes('temporarily not available'))
-        return { authOk: true, rgAvailable: false, detail: 'Auth OK, RG upstream down', host: dlOrigin };
-      if (lower.includes('no download link'))
-        return { authOk: true, rgAvailable: null, detail: 'Auth OK', host: dlOrigin };
-
-      // If we got a decent response without error keywords, auth is likely OK
-      if ((stdout || '').length > 500)
-        return { authOk: true, rgAvailable: null, detail: 'Auth OK (unrecognized response)', host: dlOrigin };
-
-      return { authOk: false, rgAvailable: null, detail: `Unknown response (${(stdout || '').length} bytes)`, host: dlOrigin };
+    if (lastCloudflare) {
+      return {
+        authOk: false,
+        loginOk: false,
+        rgAvailable: null,
+        detail: `Cloudflare blocked (${lastCloudflare})`,
+      };
     }
 
     return {
       authOk: false,
+      loginOk: false,
       rgAvailable: null,
-      detail: `Cloudflare blocked${lastCloudflare ? ` (${lastCloudflare})` : ''}`,
+      detail: lastDetail || 'Login failed',
     };
   } catch (err) {
-    return { authOk: false, rgAvailable: null, detail: `Error: ${err.message}` };
+    return { authOk: false, loginOk: false, rgAvailable: null, detail: `Error: ${err.message}` };
   }
 }
 
@@ -246,7 +309,7 @@ async function deepHealthCheck() {
     logStep('HEALTH', `Checking ${account.username} (ID: ${account.id})...`);
 
     // Check mblservices.org
-    const mbl = await checkMblServices(account.username);
+    const mbl = await checkMblServices(account);
     if (mbl.error) {
       logStep('HEALTH', `  mblservices.org: ✕ ${mbl.error}`);
       mblFail++;
@@ -260,7 +323,7 @@ async function deepHealthCheck() {
     }
 
     // Check dl.mobilism.org
-    const dl = await checkDlMobilism(account.username);
+    const dl = await checkDlMobilism(account);
     const dlHost = dl.host ? ` (${dl.host})` : '';
     if (dl.authOk) {
       logStep('HEALTH', `  dl.mobilism.org: ✓ ${dl.detail}${dlHost}`);
@@ -285,6 +348,7 @@ async function deepHealthCheck() {
       is_active: account.is_active,
       mblservices: {
         status: mbl.error ? 'error' : (mbl.premium ? 'premium' : 'expired'),
+        login_ok: mbl.loginOk,
         plan: mbl.plan,
         expires_at: mbl.expiresAt,
         days_left: mbl.daysLeft,
@@ -292,6 +356,7 @@ async function deepHealthCheck() {
       },
       dl_mobilism: {
         status: dl.authOk ? 'ok' : 'fail',
+        login_ok: dl.loginOk,
         rg_available: dl.rgAvailable,
         detail: dl.detail,
         host: dl.host || null,
@@ -341,4 +406,11 @@ async function checkProviderPoolOnStartup() {
   }
 }
 
-module.exports = { checkPool, deepHealthCheck, checkProviderPoolOnStartup };
+module.exports = {
+  checkPool,
+  deepHealthCheck,
+  checkProviderPoolOnStartup,
+  checkMblServices,
+  checkDlMobilism,
+  getLoginPasswordCandidates,
+};

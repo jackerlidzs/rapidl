@@ -470,6 +470,149 @@
     </div>
   </div>
 
+  <!-- ═══ VIDEO PLAYER MODAL ═══ -->
+  <div class="modal-bg video-modal-bg" id="videoModal" onclick="if (event.target === this) closeVideoModal()">
+    <div class="video-modal" id="vpModal" role="dialog" aria-modal="true" aria-label="Video player" tabindex="-1">
+      <div class="vp-stage" id="vpStage">
+        <video id="vpVideo" playsinline preload="metadata" aria-label="Video"></video>
+
+        <!-- Top overlay: file name + close -->
+        <div class="vp-topbar" id="vpTopbar">
+          <div class="vp-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
+            <span id="vpTitle">Video</span>
+          </div>
+          <button type="button" class="vp-icon-btn" id="vpCloseBtn" title="Close (Esc)" aria-label="Close player">&times;</button>
+        </div>
+
+        <!-- Double-tap seek feedback (touch) -->
+        <div class="vp-ripple vp-ripple-left" id="vpRippleLeft" aria-hidden="true"><span>-10s</span></div>
+        <div class="vp-ripple vp-ripple-right" id="vpRippleRight" aria-hidden="true"><span>+10s</span></div>
+
+        <!-- Overlay: loading spinner / big play / replay / error -->
+        <div class="vp-overlay" id="vpOverlay">
+          <div class="vp-spinner" id="vpSpinner"></div>
+          <button type="button" class="vp-bigplay" id="vpBigPlay" title="Play (Space)" aria-label="Play">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="36" height="36"><polygon points="8 5 19 12 8 19 8 5"/></svg>
+          </button>
+          <button type="button" class="vp-replay" id="vpReplay" title="Replay (Space)" aria-label="Replay">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24" height="24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            <span>Replay</span>
+          </button>
+          <div class="vp-error" id="vpError">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="34" height="34"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <div class="vp-error-text" id="vpErrorText">Unable to play this video.</div>
+            <div class="vp-error-actions">
+              <button type="button" class="act-btn" id="vpRetryBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                Try again</button>
+              <a class="act-btn act-btn-primary" id="vpDownloadLink" href="#" target="_blank" rel="noopener">Download instead</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom overlay: seek bar + control bar -->
+        <div class="vp-controls" id="vpControls">
+          <div class="vp-dock" id="vpDock">
+            <div class="vp-seek" id="vpSeek" role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0:00 of 0:00">
+              <div class="vp-seek-tip" id="vpSeekTip">0:00</div>
+              <div class="vp-seek-track">
+                <div class="vp-seek-buffer" id="vpBuffer"></div>
+                <div class="vp-seek-played" id="vpPlayed"></div>
+              </div>
+              <div class="vp-seek-thumb" id="vpThumb"></div>
+            </div>
+
+            <div class="vp-bar" id="vpBar">
+              <button type="button" class="vp-btn" id="vpPlayBtn" title="Play (Space)" aria-label="Play">
+                <svg id="vpPlayIcon" viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </button>
+              <button type="button" class="vp-btn vp-btn-skip" id="vpBackBtn" title="Back 10 seconds (J)" aria-label="Back 10 seconds">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                <span>10</span>
+              </button>
+              <button type="button" class="vp-btn vp-btn-skip" id="vpFwdBtn" title="Forward 10 seconds (L)" aria-label="Forward 10 seconds">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                <span>10</span>
+              </button>
+              <div class="vp-volume-wrap" id="vpVolumeWrap">
+                <button type="button" class="vp-btn" id="vpMuteBtn" title="Mute (M)" aria-label="Mute">
+                  <svg id="vpVolIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                </button>
+                <input type="range" class="vp-volume" id="vpVolume" min="0" max="1" step="0.05" value="1" title="Volume (↑/↓)" aria-label="Volume">
+              </div>
+              <button type="button" class="vp-time-btn" id="vpTime" title="Toggle elapsed / remaining time" aria-label="Toggle elapsed or remaining time">
+                <span id="vpCur">0:00</span><span class="vp-time-sep">/</span><span id="vpDur">0:00</span>
+              </button>
+              <span class="vp-spacer"></span>
+              <button type="button" class="vp-speed-chip" id="vpSpeedChip" title="Playback speed" aria-label="Playback speed" hidden>1&times;</button>
+              <a class="vp-btn" id="vpDownloadBtn" href="#" target="_blank" rel="noopener" title="Download file" aria-label="Download file">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </a>
+              <button type="button" class="vp-btn" id="vpSettingsBtn" title="Settings" aria-label="Settings" aria-haspopup="true" aria-expanded="false" aria-controls="vpMenu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button type="button" class="vp-btn" id="vpPipBtn" title="Picture-in-Picture (I)" aria-label="Picture in Picture">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor"/></svg>
+              </button>
+              <button type="button" class="vp-btn" id="vpFsBtn" title="Fullscreen (F)" aria-label="Fullscreen">
+                <svg id="vpFsIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+            </div>
+
+            <!-- Settings popover -->
+            <div class="vp-menu" id="vpMenu" role="menu" aria-label="Player settings" hidden>
+              <div class="vp-menu-title">Playback speed</div>
+              <div class="vp-menu-speeds" id="vpSpeedList" role="group" aria-label="Playback speed">
+                <button type="button" class="vp-speed-item" data-speed="0.5" role="menuitemradio" aria-checked="false">0.5&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="0.75" role="menuitemradio" aria-checked="false">0.75&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="1" role="menuitemradio" aria-checked="true">1&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="1.25" role="menuitemradio" aria-checked="false">1.25&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="1.5" role="menuitemradio" aria-checked="false">1.5&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="1.75" role="menuitemradio" aria-checked="false">1.75&times;</button>
+                <button type="button" class="vp-speed-item" data-speed="2" role="menuitemradio" aria-checked="false">2&times;</button>
+              </div>
+              <div class="vp-menu-divider"></div>
+              <button type="button" class="vp-menu-toggle" id="vpLoopItem" role="menuitemcheckbox" aria-checked="false">
+                <span>Loop video</span>
+                <span class="vp-switch" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="vp-menu-link" id="vpShortcutsItem" role="menuitem">
+                <span>Keyboard shortcuts</span>
+                <kbd>?</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Keyboard shortcut help (toggle with ?) -->
+        <div class="vp-shortcuts" id="vpShortcuts" role="dialog" aria-label="Keyboard shortcuts" hidden>
+          <div class="vp-shortcuts-head">
+            <strong>Keyboard shortcuts</strong>
+            <button type="button" class="vp-icon-btn" id="vpShortcutsClose" title="Close (Esc)" aria-label="Close shortcuts">&times;</button>
+          </div>
+          <div class="vp-shortcuts-grid">
+            <div><kbd>Space</kbd> <kbd>K</kbd></div><div>Play / Pause</div>
+            <div><kbd>&larr;</kbd> <kbd>&rarr;</kbd></div><div>Seek 5 seconds</div>
+            <div><kbd>J</kbd> <kbd>L</kbd></div><div>Seek 10 seconds</div>
+            <div><kbd>&uarr;</kbd> <kbd>&darr;</kbd></div><div>Volume &plusmn;5%</div>
+            <div><kbd>M</kbd></div><div>Mute / Unmute</div>
+            <div><kbd>F</kbd></div><div>Fullscreen</div>
+            <div><kbd>I</kbd></div><div>Picture-in-Picture</div>
+            <div><kbd>&lt;</kbd> <kbd>&gt;</kbd></div><div>Speed down / up</div>
+            <div><kbd>0</kbd>&ndash;<kbd>9</kbd></div><div>Jump to 0%&ndash;90%</div>
+            <div><kbd>Home</kbd> <kbd>End</kbd></div><div>Start / End</div>
+            <div><kbd>?</kbd></div><div>Toggle this panel</div>
+            <div><kbd>Esc</kbd></div><div>Close menus / player</div>
+          </div>
+        </div>
+
+        <!-- On-screen action feedback (volume, seek, speed...) -->
+        <div class="vp-toast" id="vpToast" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══ LOADING ═══ -->
   <div class="loading" id="loadingOverlay">
     <div class="spinner"></div>

@@ -31,7 +31,7 @@ const { registerAccount } = require('../provider/registration/registerFlow');
 const { autoRegisterFull, generateUsername } = require('../provider/registration/autoRegisterFlow');
 const { activatePremiumTrial } = require('../provider/premium/premiumFlow');
 const { getActiveAccount, setActive } = require('../provider/pool/accountPool');
-const { checkPool, deepHealthCheck } = require('../provider/pool/poolMonitor');
+const { checkPool, deepHealthCheck, checkMblServices } = require('../provider/pool/poolMonitor');
 
 // All provider routes require admin
 router.use(authRequired, adminOnly);
@@ -104,39 +104,46 @@ router.post('/accounts', async (req, res) => {
       return res.status(409).json({ error: `Account "${username}" already exists (id #${existing.id})` });
     }
 
+    // Verify the login BEFORE saving so invalid accounts are not added to the pool.
+    // Unlike post-activation, never invent a +7d expiry here.
+    let check = null;
+    if (shouldCheck) {
+      const found = await checkPremiumExpiry({ username, password });
+      if (!found.login_ok) {
+        const reason = found.error || 'Login failed';
+        const message = reason === 'Login failed'
+          ? 'Invalid Mobilism username or password'
+          : `Could not verify login: ${reason}`;
+        logStep('PROVIDER', `Login verification failed for ${username}: ${reason}`);
+        return res.status(422).json({ success: false, login_ok: false, error: message });
+      }
+
+      check = {
+        ok: true,
+        login_ok: true,
+        premium: found.premium,
+        plan: found.planName,
+        expires_at: found.expiresAt,
+        days_left: found.daysLeft,
+      };
+      logStep('PROVIDER', `Login verified for ${username}: premium=${found.premium}, plan="${found.planName || 'unknown'}", expires=${found.expiresAt}, days=${found.daysLeft}`);
+    }
+
     const insert = db.prepare(`
       INSERT INTO provider_accounts (username, email, password, premium, is_active, expires_at)
       VALUES (?, ?, ?, ?, 0, ?)
     `);
-    const result = insert.run(username, email, password, premium ? 1 : 0, expiresAt);
+    const finalPremium = check ? check.premium : premium;
+    const finalExpiresAt = check ? check.expires_at : expiresAt;
+    const result = insert.run(username, email, password, finalPremium ? 1 : 0, finalExpiresAt);
     const id = Number(result.lastInsertRowid);
 
+    if (check) {
+      db.prepare("UPDATE provider_accounts SET last_check = datetime('now') WHERE id = ?").run(id);
+    }
     if (setActiveFlag) setActive(id);
 
     logStep('PROVIDER', `Manually added provider account: ${username} (id #${id})`);
-
-    // Optionally verify premium/expiry on mblservices.org right away.
-    // Unlike post-activation, never invent a +7d expiry here — if the
-    // check fails we keep exactly what the admin entered.
-    let check = null;
-    if (shouldCheck) {
-      const found = await checkPremiumExpiry({ username });
-      if (found.error) {
-        check = { ok: false, error: found.error };
-        logStep('PROVIDER', `Check after add failed for ${username}: ${found.error}`);
-      } else {
-        db.prepare("UPDATE provider_accounts SET premium = ?, expires_at = ?, last_check = datetime('now') WHERE id = ?")
-          .run(found.premium ? 1 : 0, found.expiresAt, id);
-        check = {
-          ok: true,
-          premium: found.premium,
-          plan: found.planName,
-          expires_at: found.expiresAt,
-          days_left: found.daysLeft,
-        };
-        logStep('PROVIDER', `Check after add: ${username} premium=${found.premium}, plan="${found.planName || 'unknown'}", expires=${found.expiresAt}, days=${found.daysLeft}`);
-      }
-    }
 
     const account = db.prepare('SELECT * FROM provider_accounts WHERE id = ?').get(id);
     if (account) delete account.password;
@@ -275,66 +282,18 @@ router.get('/auto-register/stream', async (req, res) => {
 
 // ================================================================
 // Helper: Check real premium expiry from mblservices.org
-// Reused by activate-premium (post-activation check) and /check
+// Reused by add-account, activate-premium (post-activation check) and /check
 // ================================================================
 async function checkPremiumExpiry(account) {
-  const { curlImpersonate } = require('../shared/helpers');
-  const accountCookieFile = `./cookies/check_${account.username}.txt`;
-  try { fs.unlinkSync(accountCookieFile); } catch (e) {}
-
-  const mblPassword = 'mobilism0000';
-
-  await curlImpersonate([
-    '-s', '--compressed', '-L',
-    '--connect-timeout', '15', '--max-time', '30',
-    '-X', 'POST',
-    '-H', 'Content-Type: application/x-www-form-urlencoded',
-    '-H', 'Origin: https://mblservices.org',
-    '-H', 'Referer: https://mblservices.org/amember/login',
-    '-c', accountCookieFile, '-b', accountCookieFile,
-    '-d', `amember_login=${encodeURIComponent(account.username)}&amember_pass=${encodeURIComponent(mblPassword)}&login_attempt_id=1`,
-    'https://mblservices.org/amember/login',
-  ]);
-
-  const { stdout: memberHtml } = await curlImpersonate([
-    '-s', '--compressed', '-L',
-    '--connect-timeout', '15', '--max-time', '30',
-    '-H', 'Referer: https://mblservices.org/amember/login',
-    '-c', accountCookieFile, '-b', accountCookieFile,
-    'https://mblservices.org/amember/member',
-  ]);
-
-  try { fs.unlinkSync(accountCookieFile); } catch (e) {}
-
-  if (!memberHtml || memberHtml.length < 200) {
-    return { error: 'Failed to load member page' };
-  }
-
-  let premium = false, expiresAt = null, daysLeft = null, planName = null;
-
-  const isLoggedIn = memberHtml.includes(account.username) || memberHtml.includes('Logout');
-  if (!isLoggedIn) return { premium: false, error: 'Login failed' };
-
-  const expiryMatch = memberHtml.match(/<strong>([^<]+)<\/strong>\s*-\s*expires\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
-  if (expiryMatch) {
-    planName = expiryMatch[1].trim();
-    const month = parseInt(expiryMatch[2], 10) - 1;
-    const day = parseInt(expiryMatch[3], 10);
-    let year = parseInt(expiryMatch[4], 10);
-    if (year < 100) year += 2000;
-    const expDate = new Date(year, month, day);
-    expiresAt = expDate.toISOString().substring(0, 10);
-    daysLeft = Math.ceil((expDate - new Date()) / (1000 * 60 * 60 * 24));
-    premium = daysLeft > 0;
-  } else if (memberHtml.toLowerCase().includes('active subscriptions') && memberHtml.toLowerCase().includes('premium')) {
-    premium = true;
-  }
-
-  if (memberHtml.toLowerCase().includes('no active subscriptions') || memberHtml.includes('amember_login')) {
-    premium = false;
-  }
-
-  return { premium, expiresAt, daysLeft, planName };
+  const found = await checkMblServices(account);
+  return {
+    login_ok: found.loginOk === true,
+    premium: found.premium,
+    expiresAt: found.expiresAt,
+    daysLeft: found.daysLeft,
+    planName: found.plan,
+    error: found.error,
+  };
 }
 
 async function updateExpiryAfterActivation(db, id, account, emit) {
@@ -491,8 +450,8 @@ router.post('/accounts/:id/check', async (req, res) => {
         db.prepare("UPDATE provider_accounts SET premium = 0, last_check = datetime('now') WHERE id = ?").run(id);
       }
       return check.premium === false
-        ? res.json({ username: account.username, premium: false, error: check.error })
-        : res.status(422).json({ error: check.error });
+        ? res.json({ username: account.username, login_ok: check.login_ok === true, premium: false, error: check.error })
+        : res.status(422).json({ login_ok: check.login_ok === true, error: check.error });
     }
 
     db.prepare(`
@@ -505,6 +464,7 @@ router.post('/accounts/:id/check', async (req, res) => {
 
     return res.json({
       username: account.username,
+      login_ok: true,
       premium: check.premium,
       plan: check.planName,
       expires_at: check.expiresAt,

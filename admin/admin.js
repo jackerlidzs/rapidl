@@ -601,13 +601,10 @@ async function loadSystemInfo() {
 // PROVIDERS
 // ══════════════════════════════════════
 function openAddProviderModal() {
-  ['provUsername','provEmail','provPassword','provExpires'].forEach(id => {
+  ['provUsername', 'provPassword'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
-  document.getElementById('provPremium').checked = false;
-  document.getElementById('provSetActive').checked = false;
-  document.getElementById('provVerify').checked = true;
   const err = document.getElementById('addProviderError');
   err.textContent = '';
   err.style.display = 'none';
@@ -617,12 +614,7 @@ function openAddProviderModal() {
 
 async function addProviderAccount() {
   const username = document.getElementById('provUsername').value.trim();
-  const email = document.getElementById('provEmail').value.trim();
   const password = document.getElementById('provPassword').value;
-  const expires_at = document.getElementById('provExpires').value;
-  const premium = document.getElementById('provPremium').checked;
-  const set_active = document.getElementById('provSetActive').checked;
-  const check = document.getElementById('provVerify').checked;
   const err = document.getElementById('addProviderError');
   const btn = document.getElementById('addProviderSubmit');
   const showError = (msg) => { err.textContent = msg; err.style.display = 'block'; };
@@ -630,23 +622,23 @@ async function addProviderAccount() {
   err.style.display = 'none';
   if (!username) return showError('Username is required');
   if (/\s/.test(username)) return showError('Username must not contain spaces');
+  if (!password) return showError('Password is required');
 
   btn.disabled = true;
-  btn.textContent = check ? 'Adding & verifying…' : 'Adding…';
+  btn.textContent = 'Adding & verifying…';
   try {
-    const payload = { username, premium, set_active, check };
-    if (email) payload.email = email;
-    if (password) payload.password = password;
-    if (expires_at) payload.expires_at = expires_at;
-
-    const d = await api('POST', '/api/provider/accounts', payload);
+    const d = await api('POST', '/api/provider/accounts', {
+      username,
+      password,
+      check: true,
+    });
     if (!d || !d.success) {
       showError((d && d.error) || 'Failed to add account');
       return;
     }
 
     document.getElementById('addProviderModal').classList.remove('show');
-    toast('success', `Account ${username} added${set_active ? ' (active)' : ''}`);
+    toast('success', `Account ${username} added — login OK`);
 
     if (d.check) {
       if (d.check.ok) {
@@ -707,16 +699,16 @@ async function setActive(id) {
 }
 
 async function healthCheck(id) {
-  toast('info', 'Checking premium status...');
+  toast('info', 'Testing login...');
   try {
     const d = await api('POST', `/api/provider/accounts/${id}/check`);
-    if (d.error && !d.premium && d.premium !== false) {
-      toast('error', d.error);
+    if (d.error) {
+      toast('error', d.login_ok === false ? `Login failed: ${d.error}` : `Check failed: ${d.error}`);
     } else {
-      const status = d.premium ? 'Premium' : 'Not premium';
+      const status = d.premium ? 'Login OK — Premium' : 'Login OK — Not premium';
       const expiry = d.expires_at ? ` — Expires: ${fmtDate(d.expires_at)}` : '';
       const days = d.days_left != null ? ` (${d.days_left}d left)` : '';
-      toast(d.premium ? 'success' : 'error', `${status}${expiry}${days}`);
+      toast(d.premium ? 'success' : 'info', `${status}${expiry}${days}`);
     }
     loadProviders();
    } catch { toast('error', 'Check failed'); }

@@ -43,6 +43,7 @@ app.use(helmet({
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "blob:"],
+      mediaSrc: ["'self'", "blob:"],
       connectSrc: ["'self'"],
       frameSrc: ["https://challenges.cloudflare.com"],
       objectSrc: ["'none'"],
@@ -110,7 +111,13 @@ app.use(cookieParser());
 // Static files with cache control
 const staticOpts = IS_PROD ? { maxAge: '1d', etag: true } : {};
 app.use(express.static(path.join(__dirname, 'public'), staticOpts));
-app.use('/admin', express.static(path.join(__dirname, 'admin'), staticOpts));
+// Admin dashboard must always revalidate so a deploy never mixes new HTML
+// with a stale cached admin.js (e.g. a new button whose handler is missing).
+const adminStaticOpts = {
+  etag: true,
+  setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
+};
+app.use('/admin', express.static(path.join(__dirname, 'admin'), adminStaticOpts));
 // NOTE: /downloads is NOT served statically — cloud files are served
 // through authenticated route GET /api/cloud/:id/file
 

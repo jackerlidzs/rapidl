@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RapidDL — Admin Dashboard</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Sora:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="admin.css?v=76ad036-3">
 </head>
 <body>
 
@@ -274,19 +274,12 @@
 
 <!-- ═══ ADD PROVIDER ACCOUNT MODAL ═══ -->
 <div class="modal-bg" id="addProviderModal">
-  <div class="modal" style="max-width:460px;max-height:92vh;overflow-y:auto">
+  <div class="modal" style="max-width:420px">
     <div class="modal-top"><h3>+ Add Mobilism Account</h3><button class="modal-close" onclick="document.getElementById('addProviderModal').classList.remove('show')">&times;</button></div>
     <div class="m-body">
       <div class="m-error" id="addProviderError"></div>
       <div class="m-field"><label>Username *</label><input class="m-input" id="provUsername" placeholder="Mobilism username" autocomplete="off"></div>
-      <div class="m-field"><label>Email (optional)</label><input class="m-input" id="provEmail" type="email" placeholder="account@email.com"></div>
-      <div class="m-field"><label>Password (optional)</label><input class="m-input" id="provPassword" type="password" placeholder="Default: 123123@#" autocomplete="new-password"></div>
-      <div class="m-field"><label>Premium expiry (optional)</label><input class="m-input" id="provExpires" type="date"></div>
-      <div class="m-field" style="display:flex;flex-direction:column;gap:10px;margin-top:4px">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;margin:0;font-size:.84rem"><input type="checkbox" id="provPremium"> <span>Mark as Premium now</span></label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;margin:0;font-size:.84rem"><input type="checkbox" id="provSetActive"> <span>Set as active account</span></label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0;margin:0;font-size:.84rem"><input type="checkbox" id="provVerify" checked> <span>Verify premium on mblservices.org after adding</span></label>
-      </div>
+      <div class="m-field"><label>Password *</label><input class="m-input" id="provPassword" type="password" placeholder="Mobilism password" autocomplete="new-password"></div>
       <button class="m-submit" id="addProviderSubmit" onclick="addProviderAccount()">+ Add Account</button>
     </div>
   </div>
@@ -426,6 +419,6 @@ async function adminLogin() {
   }
 }
 </script>
-<script src="admin.js"></script>
+<script src="admin.js?v=76ad036-3"></script>
 </body>
 </html>

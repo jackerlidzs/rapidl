@@ -17,6 +17,7 @@ const { spawn } = require('child_process');
 const { Transform } = require('stream');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const proxyRouter = express.Router();
 const cloudRouter = express.Router();
@@ -29,6 +30,14 @@ const state = require('../shared/state');
 const { curlImpersonate, formatBytesServer, CURL_PATH } = require('../shared/helpers');
 const { IMPERSONATE_TARGET, getProxyArgs, describeCurlError } = require('../shared/curlBinary');
 const { checkDiskSpace, formatBytes } = require('../utils/scheduler');
+const {
+  getMediaType,
+  parseRangeHeader,
+  parseContentRange,
+  parseUpstreamHeaders,
+  isHeaderDumpComplete,
+  buildInlineDisposition,
+} = require('../shared/mediaStream');
 
 /**
  * Application-level speed throttle using Transform stream.
@@ -197,6 +206,449 @@ const CONCURRENT_LIMITS = {
   pro:     0,  // unlimited (Không giới hạn)
   admin:   0,  // unlimited
 };
+
+// ─── Max concurrent inline media streams per user (Range requests are short-lived,
+//     so allow a few at once: a player may open a new one on each seek) ────
+const STREAM_CONCURRENCY_LIMIT = 4;
+
+// ================================================================
+// GET/HEAD /dl/stream/:filename  — Inline media stream (video/audio) with HTTP Range support
+// Auth: accepts JWT Bearer header OR ?token= signed download token (same as /dl/:filename)
+// Mounted on proxyRouter at '/' → accessed as /dl/stream/:filename
+// Supports: Range: bytes=start-end | bytes=start- | bytes=-suffix → 206 Partial Content
+// ================================================================
+proxyRouter.get('/stream/:filename', async (req, res) => {
+  const filename = decodeURIComponent(req.params.filename);
+  const directUrl = state.downloadMap.get(filename);
+
+  if (!directUrl) {
+    return res.status(404).json({ error: 'Download link expired or not found. Generate the link again.' });
+  }
+
+  // ── Auth: signed download token from URL or fall back to Bearer JWT ──
+  let userRole = 'guest';
+  let userId = null;
+  let decodedDlToken = null;
+
+  const dlToken = req.query.token;
+  if (dlToken) {
+    try {
+      decodedDlToken = verifyDownloadToken(dlToken);
+      userRole = decodedDlToken.role || 'guest';
+      userId = decodedDlToken.id;
+    } catch (err) {
+      return res.status(401).json({ error: 'Download token expired or invalid. Generate the link again.' });
+    }
+  } else {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const { verifyAccessToken } = require('../auth/jwt');
+        const decoded = verifyAccessToken(authHeader.slice(7));
+        userRole = decoded.role || 'guest';
+        userId = decoded.id;
+      } catch { /* invalid token, continue as guest */ }
+    }
+  }
+
+  if (!userId) {
+    return res.status(401).json({ error: 'Authentication required. Generate the link again.' });
+  }
+
+  // ── Server-side wait time enforcement (same as download) ──
+  if (decodedDlToken && decodedDlToken.wait_until && decodedDlToken.wait_until > Math.floor(Date.now() / 1000)) {
+    const remaining = decodedDlToken.wait_until - Math.floor(Date.now() / 1000);
+    return res.status(403).json({
+      error: `Please wait ${remaining} seconds before downloading`,
+      wait_remaining: remaining,
+      wait_until: decodedDlToken.wait_until,
+    });
+  }
+
+  // ── Only whitelisted media extensions can be streamed inline ──
+  // (Content-Type is derived from the extension, never from upstream headers)
+  const media = getMediaType(filename);
+  if (!media) {
+    return res.status(415).json({
+      error: 'Online preview is only supported for video/audio files (.mp4, .webm, .mp3, ...)',
+    });
+  }
+
+  // ── Per-user concurrent stream guard ──
+  let activeForUser = 0;
+  for (const [, s] of state.activeStreams) {
+    if (s.userId === userId) activeForUser++;
+  }
+  if (activeForUser >= STREAM_CONCURRENCY_LIMIT) {
+    return res.status(429).json({
+      error: `Too many simultaneous streams (${STREAM_CONCURRENCY_LIMIT}). Close another player and try again.`,
+      limit: STREAM_CONCURRENCY_LIMIT,
+      active: activeForUser,
+    });
+  }
+
+  // ── Resolve total size (cached, else HEAD) ──
+  let totalSize = 0;
+  const cached = state.fileSizeCache.get(directUrl);
+  if (cached && (Date.now() - cached.cachedAt) < 300000 && cached.size) {
+    totalSize = cached.size;
+  } else {
+    try {
+      const { stdout: headOut } = await curlImpersonate(['-s', '-L', '-I', directUrl]);
+      const clMatch = headOut.match(/content-length:\s*(\d+)/i);
+      if (clMatch) totalSize = parseInt(clMatch[1], 10);
+      if (totalSize > 1000) {
+        state.fileSizeCache.set(directUrl, { size: totalSize, cachedAt: Date.now() });
+      }
+    } catch (e) {
+      logStep('STREAM', `HEAD request failed for ${filename}: ${e.message}`);
+    }
+  }
+
+  // ── Parse Range header ──
+  const rangeHeader = req.headers.range;
+  const range = rangeHeader ? parseRangeHeader(rangeHeader, totalSize) : null;
+  if (range && range.unsatisfiable) {
+    res.status(416);
+    if (totalSize > 0) res.setHeader('Content-Range', `bytes */${totalSize}`);
+    return res.json({ error: 'Requested range not satisfiable' });
+  }
+
+  // ── HEAD: respond with metadata only (no upstream body fetch) ──
+  if (req.method === 'HEAD') {
+    res.status(200);
+    res.setHeader('Content-Type', media.mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Disposition', buildInlineDisposition(filename));
+    res.setHeader('Cache-Control', 'no-store');
+    if (totalSize > 0) res.setHeader('Content-Length', String(totalSize));
+    return res.end();
+  }
+
+  // ── Upstream request args ──
+  const rangeRequested = !!range;
+  const requestedStart = rangeRequested ? range.start : 0;
+  let requestedEnd = rangeRequested ? range.end : null;
+
+  if (rangeRequested && requestedEnd === null && totalSize > 0) {
+    requestedEnd = totalSize - 1;
+  }
+
+  const rangeArgs = [];
+  if (rangeRequested) {
+    rangeArgs.push('-r', `${requestedStart}-${requestedEnd !== null ? requestedEnd : ''}`);
+  }
+
+  // NOTE: no --compressed here — binary media must not be re-encoded, and
+  // Content-Length / byte offsets must stay exact for Range requests.
+  const streamId = crypto.randomUUID();
+  const headerFile = path.join(os.tmpdir(), `rdl-stream-${streamId}.hdr`);
+  const args = [
+    '--impersonate', IMPERSONATE_TARGET,
+    ...getProxyArgs(),
+    '-s', '-L',
+    '--connect-timeout', '15',
+    '--max-time', '3600',
+    '-D', headerFile,
+    '-o', '-',
+    ...rangeArgs,
+    directUrl,
+  ];
+
+  const curl = spawn(CURL_PATH, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  state.activeStreams.set(streamId, {
+    filename,
+    userId,
+    userRole,
+    started: Date.now(),
+    process: curl,
+  });
+
+  let spawnError = null;
+  let curlStderr = '';
+  curl.on('error', (err) => { spawnError = err; });
+  curl.stderr.on('data', (d) => {
+    if (curlStderr.length < 2000) curlStderr += d.toString();
+  });
+
+  // ── Start consuming stdout immediately ──
+  // On Node, a child's stdout that is left unread until after the process exits
+  // is destroyed and its buffered bytes are lost. So attach listeners right away
+  // and queue chunks until the response headers are ready.
+  const chunkQueue = [];
+  let queueBytes = 0;
+  let dataEnded = false;
+  let dataError = null;
+  let wakeReader = null;
+  const wake = () => { if (wakeReader) { const fn = wakeReader; wakeReader = null; fn(); } };
+  const QUEUE_HIGH_WATER = 1024 * 1024; // pause upstream when >1MB is buffered
+  const QUEUE_LOW_WATER = 512 * 1024;
+
+  curl.stdout.on('data', (chunk) => {
+    chunkQueue.push(chunk);
+    queueBytes += chunk.length;
+    if (queueBytes > QUEUE_HIGH_WATER) {
+      try { curl.stdout.pause(); } catch {}
+    }
+    wake();
+  });
+  curl.stdout.on('end', () => { dataEnded = true; wake(); });
+  curl.stdout.on('error', (err) => { dataError = err; wake(); });
+
+  async function* readUpstreamBody() {
+    while (true) {
+      if (chunkQueue.length > 0) {
+        const c = chunkQueue.shift();
+        queueBytes -= c.length;
+        if (queueBytes <= QUEUE_LOW_WATER && !dataEnded) {
+          try { curl.stdout.resume(); } catch {}
+        }
+        yield c;
+        continue;
+      }
+      if (dataError) throw dataError;
+      if (dataEnded) return;
+      await new Promise((resolve) => { wakeReader = resolve; });
+    }
+  }
+
+  const cleanupHeaderFile = () => {
+    fs.promises.unlink(headerFile).catch(() => {});
+  };
+  const killCurl = () => {
+    try { if (!curl.killed) curl.kill('SIGTERM'); } catch { /* ignore */ }
+  };
+
+  // ── Wait until curl has written the final upstream response headers ──
+  // (Polling the -D dump lets us know the upstream status before committing
+  //  our own status line to the client.)
+  const waitForUpstreamHeaders = async (timeoutMs = 20000) => {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      if (spawnError) return null;
+      try {
+        const raw = fs.readFileSync(headerFile, 'utf8');
+        if (raw.trim() && isHeaderDumpComplete(raw)) {
+          const parsed = parseUpstreamHeaders(raw);
+          // Skip intermediate redirect blocks (3xx) when -L is following them
+          if (parsed.status > 0 && (parsed.status < 300 || parsed.status >= 400)) {
+            return parsed;
+          }
+        }
+      } catch { /* file not created yet */ }
+      if (curl.exitCode !== null) {
+        // Process ended — try one last read
+        try {
+          const raw = fs.readFileSync(headerFile, 'utf8');
+          const parsed = parseUpstreamHeaders(raw);
+          if (parsed.status > 0) return parsed;
+        } catch { /* ignore */ }
+        return null;
+      }
+      await new Promise(r => setTimeout(r, 25));
+    }
+    return null;
+  };
+
+  const upstream = await waitForUpstreamHeaders();
+
+  if (!upstream) {
+    state.activeStreams.delete(streamId);
+    killCurl();
+    cleanupHeaderFile();
+    if (!res.headersSent) {
+      const reason = spawnError
+        ? describeCurlError(spawnError, curlStderr)
+        : 'Upstream server did not respond in time';
+      logger.warn(`Stream headers failed for ${filename}: ${reason}`);
+      res.status(502).json({ error: 'Failed to reach download server. Please try again.' });
+    }
+    return;
+  }
+
+  if (upstream.status >= 400) {
+    state.activeStreams.delete(streamId);
+    killCurl();
+    cleanupHeaderFile();
+    logStep('STREAM', `Upstream error ${upstream.status} while streaming ${filename}`);
+    return res.status(502).json({ error: `Upstream server returned ${upstream.status}. The link may have expired.` });
+  }
+
+  // ── Decide what we actually send to the client ──
+  let respStatus = 200;
+  let respStart = 0;
+  let respEnd = null;
+  let respTotal = 0;
+  let contentLength = -1;
+  let skipBytes = 0;
+  let remainingBytes = Infinity;
+
+  const upstreamLength = parseInt(upstream.headers['content-length'] || '0', 10) || 0;
+
+  if (upstream.status === 206) {
+    const cr = parseContentRange(upstream.headers['content-range']);
+    if (cr) {
+      respStatus = 206;
+      respStart = cr.start;
+      respEnd = cr.end;
+      respTotal = cr.total || totalSize || 0;
+    } else if (rangeRequested) {
+      respStatus = 206;
+      respStart = requestedStart;
+      respEnd = requestedEnd !== null ? requestedEnd : (totalSize ? totalSize - 1 : requestedStart + upstreamLength - 1);
+      respTotal = totalSize || upstreamLength;
+      respEnd = Math.min(respEnd, respStart + upstreamLength - 1);
+    } else {
+      // No Content-Range but 206 → pass through as 200
+      respStatus = 200;
+      contentLength = upstreamLength || totalSize || -1;
+      respEnd = contentLength > 0 ? contentLength - 1 : null;
+    }
+
+    if (respStatus === 206) {
+      contentLength = respEnd - respStart + 1;
+      remainingBytes = contentLength;
+    }
+  } else {
+    // Upstream ignored Range (200) or no Range was requested
+    if (rangeRequested) {
+      const total = totalSize || upstreamLength;
+      if (total > 0) {
+        let start = requestedStart;
+        let end = requestedEnd !== null ? requestedEnd : total - 1;
+        end = Math.min(end, total - 1);
+        if (start >= total) {
+          state.activeStreams.delete(streamId);
+          killCurl();
+          cleanupHeaderFile();
+          res.status(416);
+          res.setHeader('Content-Range', `bytes */${total}`);
+          return res.json({ error: 'Requested range not satisfiable' });
+        }
+        respStatus = 206;
+        respStart = start;
+        respEnd = end;
+        respTotal = total;
+        contentLength = end - start + 1;
+        skipBytes = start;          // upstream is sending from byte 0 → discard
+        remainingBytes = contentLength;
+      } else {
+        // Size unknown — cannot slice reliably; serve full 200 instead
+        respStatus = 200;
+        contentLength = upstreamLength || -1;
+      }
+    } else {
+      respStatus = 200;
+      contentLength = totalSize || upstreamLength || -1;
+    }
+  }
+
+  // ── Send response headers ──
+  res.status(respStatus);
+  res.setHeader('Content-Type', media.mime);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Disposition', buildInlineDisposition(filename));
+  res.setHeader('Cache-Control', 'no-store');
+  if (contentLength > 0) {
+    res.setHeader('Content-Length', String(contentLength));
+  }
+  if (respStatus === 206) {
+    res.setHeader('Content-Range', `bytes ${respStart}-${respEnd}/${respTotal || '*'}`);
+  }
+
+  logStep('STREAM', `▶ Stream ${filename}: ${respStatus === 206 ? `range ${respStart}-${respEnd}/${respTotal || '?'}` : 'full'} (${media.kind}, ${contentLength > 0 ? formatBytesServer(contentLength) : 'size ?'}) [${userRole}]`);
+
+  // ─── Cleanup when the client disconnects (seek, close player, tab close) ───
+  let finished = false;
+  let bytesSent = 0;
+
+  res.on('close', () => {
+    if (finished) return;
+    killCurl();
+    state.activeStreams.delete(streamId);
+    cleanupHeaderFile();
+    logStep('STREAM', `Client disconnected: ${filename} (${formatBytesServer(bytesSent)} sent) [${userRole}]`);
+  });
+
+  // ─── Stream body: slice (if upstream ignored Range) + throttle + backpressure ───
+  const speedLimit = getSpeedLimit(userRole);
+  let windowStart = Date.now();
+  let windowBytes = 0;
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  try {
+    for await (const chunk of readUpstreamBody()) {
+      if (res.destroyed) break;
+
+      let piece = chunk;
+
+      if (skipBytes > 0) {
+        if (piece.length <= skipBytes) {
+          skipBytes -= piece.length;
+          continue;
+        }
+        piece = piece.subarray(skipBytes);
+        skipBytes = 0;
+      }
+
+      if (remainingBytes !== Infinity) {
+        if (remainingBytes <= 0) break;
+        if (piece.length > remainingBytes) {
+          piece = piece.subarray(0, remainingBytes);
+        }
+      }
+
+      if (piece.length === 0) continue;
+
+      // Application-level speed throttle (per role, same limits as downloads)
+      if (speedLimit > 0) {
+        const now = Date.now();
+        if (now - windowStart >= 1000) {
+          windowStart = now;
+          windowBytes = 0;
+        }
+        if (windowBytes + piece.length > speedLimit) {
+          await sleep(Math.max(10, 1000 - (now - windowStart)));
+          windowStart = Date.now();
+          windowBytes = 0;
+        }
+        windowBytes += piece.length;
+      }
+
+      const ok = res.write(piece);
+      bytesSent += piece.length;
+
+      if (remainingBytes !== Infinity) {
+        remainingBytes -= piece.length;
+        if (remainingBytes <= 0) {
+          killCurl();
+          break;
+        }
+      }
+
+      if (!ok) {
+        await new Promise((resolve) => {
+          res.once('drain', resolve);
+          res.once('close', resolve);
+        });
+      }
+    }
+  } catch (err) {
+    logger.warn(`Stream body error for ${filename}: ${err.message}`);
+  }
+
+  finished = true;
+  state.activeStreams.delete(streamId);
+  cleanupHeaderFile();
+  killCurl();
+  if (!res.writableEnded && !res.destroyed) {
+    res.end();
+  }
+});
 
 // ================================================================
 // GET /dl/:filename  — Proxy download via curl-impersonate stream
@@ -989,17 +1441,52 @@ cloudRouter.get('/:id/file', authRequired, proxyAccessOnly, (req, res) => {
     return res.status(404).json({ error: 'File has been cleaned up. Please download again.' });
   }
 
-  // Stream the file with proper headers
+  // Stream the file with proper headers.
+  // Supports HTTP Range (seeking in the built-in player) and ?inline=1 for
+  // whitelisted media extensions (served with a safe video/audio MIME type).
   const stat = fs.statSync(session.filePath);
-  const safeName = session.filename.replace(/[^\x20-\x7E]/g, '_');
-  const encodedName = encodeURIComponent(session.filename).replace(/'/g, '%27');
+  const media = getMediaType(session.filename);
+  const inlineMedia = !!media && req.query.inline === '1';
 
-  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
-  res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Length', stat.size.toString());
+  res.setHeader('Accept-Ranges', 'bytes');
+  if (inlineMedia) {
+    res.setHeader('Content-Type', media.mime);
+    res.setHeader('Content-Disposition', buildInlineDisposition(session.filename));
+  } else {
+    const safeName = session.filename.replace(/[^\x20-\x7E]/g, '_');
+    const encodedName = encodeURIComponent(session.filename).replace(/'/g, '%27');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
+    res.setHeader('Content-Type', 'application/octet-stream');
+  }
 
-  const stream = fs.createReadStream(session.filePath);
+  // ── Range parsing (same rules as the proxy stream endpoint) ──
+  const range = req.headers.range ? parseRangeHeader(req.headers.range, stat.size) : null;
+  if (range && range.unsatisfiable) {
+    res.status(416);
+    res.setHeader('Content-Range', `bytes */${stat.size}`);
+    return res.json({ error: 'Requested range not satisfiable' });
+  }
+
+  let streamOpts = {};
+  if (range) {
+    const start = range.start;
+    const end = range.end !== null ? Math.min(range.end, stat.size - 1) : stat.size - 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    streamOpts = { start, end };
+  } else {
+    res.status(200);
+    res.setHeader('Content-Length', stat.size.toString());
+  }
+
+  const stream = fs.createReadStream(session.filePath, streamOpts);
   stream.pipe(res);
+
+  // Stop reading if the client disconnects (seek / close player)
+  res.on('close', () => {
+    if (!stream.destroyed) stream.destroy();
+  });
 
   stream.on('error', (err) => {
     logger.error(`Cloud file serve error: ${err.message}`);

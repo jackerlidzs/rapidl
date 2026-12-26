@@ -685,6 +685,7 @@ router.post('/generate', authOptional, async (req, res) => {
 
       // ── Build proxy URL for ALL users (signed token) ──
       let proxyUrl = null;
+      let streamUrl = null;
       let downloadToken = null;
       if (filename && generated.directUrl) {
         // Handle filename collision (same name, different URL)
@@ -702,7 +703,11 @@ router.post('/generate', authOptional, async (req, res) => {
           wait_time: (WAIT_TIMES[userRole] ?? 30),
         });
 
-        proxyUrl = `${HOST}/dl/${encodeURIComponent(mapKey)}?token=${downloadToken}`;
+        const encodedKey = encodeURIComponent(mapKey);
+        proxyUrl = `${HOST}/dl/${encodedKey}?token=${downloadToken}`;
+        // Inline stream endpoint (same signed token) — supports HTTP Range for the
+        // built-in video player. Only meaningful for playable media files.
+        streamUrl = `${HOST}/dl/stream/${encodedKey}?token=${downloadToken}`;
       }
 
       // ── Extract host label ──
@@ -737,6 +742,7 @@ router.post('/generate', authOptional, async (req, res) => {
         const claimId = crypto.randomUUID();
         state.pendingClaims.set(claimId, {
           proxyUrl,
+          streamUrl,
           waitSeconds: waitSec,
           createdAt: Date.now(),
         });
@@ -746,6 +752,7 @@ router.post('/generate', authOptional, async (req, res) => {
       } else {
         // No wait time — safe to include proxyUrl directly
         resultObj.proxyUrl = proxyUrl;
+        resultObj.streamUrl = streamUrl;
       }
 
       results.push(resultObj);
@@ -1080,10 +1087,11 @@ router.post('/claim', (req, res) => {
 
   // ── Return download URL and delete claim (one-time use) ──
   const proxyUrl = claim.proxyUrl;
+  const streamUrl = claim.streamUrl || null;
   state.pendingClaims.delete(claimId);
   logger.info(`CLAIM      ✓ Claimed: ${claimId.substring(0, 8)}... (elapsed: ${Math.round(elapsed)}s)`);
 
-  return res.json({ success: true, proxyUrl });
+  return res.json({ success: true, proxyUrl, streamUrl });
 });
 
 module.exports = router;
