@@ -6,6 +6,7 @@
  * All routes require [authRequired + adminOnly] middleware.
  *
  * GET    /api/provider/accounts           — List all provider accounts
+ * POST   /api/provider/accounts           — Manually add an existing Mobilism account
  * POST   /api/provider/register           — Manual register (4-phase flow)
  * POST   /api/provider/auto-register      — Full auto (email→register→activate→premium)
  * GET    /api/provider/auto-register/stream — SSE stream for auto-register progress
@@ -56,6 +57,97 @@ router.get('/accounts', (req, res) => {
   } catch (err) {
     logger.error(`Provider list error: ${err.message}`);
     return res.status(500).json({ error: 'Failed to list accounts' });
+  }
+});
+
+// ================================================================
+// POST /api/provider/accounts
+// Manually add an existing Mobilism account to the provider pool.
+// Body: { username*, password?, email?, premium?, expires_at?,
+//         set_active?, check? }
+// ================================================================
+router.post('/accounts', async (req, res) => {
+  const body = req.body || {};
+  const username = typeof body.username === 'string' ? body.username.trim() : '';
+  const password = typeof body.password === 'string' && body.password.length > 0 ? body.password : DEFAULT_PASSWORD;
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const premium = body.premium === true || body.premium === 1 || body.premium === '1';
+  const setActiveFlag = body.set_active === true || body.set_active === 1 || body.set_active === '1';
+  const shouldCheck = body.check === true || body.check === 1 || body.check === '1';
+
+  if (!username) {
+    return res.status(400).json({ error: 'username is required' });
+  }
+  if (/\s/.test(username)) {
+    return res.status(400).json({ error: 'username must not contain spaces' });
+  }
+
+  let expiresAt = null;
+  if (body.expires_at) {
+    const raw = String(body.expires_at).trim();
+    const parsed = new Date(raw);
+    if (!raw || Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ error: 'Invalid expires_at date' });
+    }
+    // Keep YYYY-MM-DD as-is (SQLite datetime comparison friendly);
+    // store full timestamps in "YYYY-MM-DD HH:MM:SS" format.
+    expiresAt = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? raw
+      : parsed.toISOString().replace('T', ' ').substring(0, 19);
+  }
+
+  try {
+    const db = getDb();
+
+    const existing = db.prepare('SELECT id FROM provider_accounts WHERE username = ?').get(username);
+    if (existing) {
+      return res.status(409).json({ error: `Account "${username}" already exists (id #${existing.id})` });
+    }
+
+    const insert = db.prepare(`
+      INSERT INTO provider_accounts (username, email, password, premium, is_active, expires_at)
+      VALUES (?, ?, ?, ?, 0, ?)
+    `);
+    const result = insert.run(username, email, password, premium ? 1 : 0, expiresAt);
+    const id = Number(result.lastInsertRowid);
+
+    if (setActiveFlag) setActive(id);
+
+    logStep('PROVIDER', `Manually added provider account: ${username} (id #${id})`);
+
+    // Optionally verify premium/expiry on mblservices.org right away.
+    // Unlike post-activation, never invent a +7d expiry here — if the
+    // check fails we keep exactly what the admin entered.
+    let check = null;
+    if (shouldCheck) {
+      const found = await checkPremiumExpiry({ username });
+      if (found.error) {
+        check = { ok: false, error: found.error };
+        logStep('PROVIDER', `Check after add failed for ${username}: ${found.error}`);
+      } else {
+        db.prepare("UPDATE provider_accounts SET premium = ?, expires_at = ?, last_check = datetime('now') WHERE id = ?")
+          .run(found.premium ? 1 : 0, found.expiresAt, id);
+        check = {
+          ok: true,
+          premium: found.premium,
+          plan: found.planName,
+          expires_at: found.expiresAt,
+          days_left: found.daysLeft,
+        };
+        logStep('PROVIDER', `Check after add: ${username} premium=${found.premium}, plan="${found.planName || 'unknown'}", expires=${found.expiresAt}, days=${found.daysLeft}`);
+      }
+    }
+
+    const account = db.prepare('SELECT * FROM provider_accounts WHERE id = ?').get(id);
+    if (account) delete account.password;
+
+    return res.status(201).json({ success: true, account, check });
+  } catch (err) {
+    if (/UNIQUE constraint/i.test(err.message)) {
+      return res.status(409).json({ error: `Account "${username}" already exists` });
+    }
+    logger.error(`Add provider account error: ${err.message}`);
+    return res.status(500).json({ error: 'Failed to add provider account' });
   }
 });
 

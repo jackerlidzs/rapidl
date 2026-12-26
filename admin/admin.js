@@ -600,6 +600,75 @@ async function loadSystemInfo() {
 // ══════════════════════════════════════
 // PROVIDERS
 // ══════════════════════════════════════
+function openAddProviderModal() {
+  ['provUsername','provEmail','provPassword','provExpires'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  document.getElementById('provPremium').checked = false;
+  document.getElementById('provSetActive').checked = false;
+  document.getElementById('provVerify').checked = true;
+  const err = document.getElementById('addProviderError');
+  err.textContent = '';
+  err.style.display = 'none';
+  document.getElementById('addProviderModal').classList.add('show');
+  setTimeout(() => document.getElementById('provUsername').focus(), 100);
+}
+
+async function addProviderAccount() {
+  const username = document.getElementById('provUsername').value.trim();
+  const email = document.getElementById('provEmail').value.trim();
+  const password = document.getElementById('provPassword').value;
+  const expires_at = document.getElementById('provExpires').value;
+  const premium = document.getElementById('provPremium').checked;
+  const set_active = document.getElementById('provSetActive').checked;
+  const check = document.getElementById('provVerify').checked;
+  const err = document.getElementById('addProviderError');
+  const btn = document.getElementById('addProviderSubmit');
+  const showError = (msg) => { err.textContent = msg; err.style.display = 'block'; };
+
+  err.style.display = 'none';
+  if (!username) return showError('Username is required');
+  if (/\s/.test(username)) return showError('Username must not contain spaces');
+
+  btn.disabled = true;
+  btn.textContent = check ? 'Adding & verifying…' : 'Adding…';
+  try {
+    const payload = { username, premium, set_active, check };
+    if (email) payload.email = email;
+    if (password) payload.password = password;
+    if (expires_at) payload.expires_at = expires_at;
+
+    const d = await api('POST', '/api/provider/accounts', payload);
+    if (!d || !d.success) {
+      showError((d && d.error) || 'Failed to add account');
+      return;
+    }
+
+    document.getElementById('addProviderModal').classList.remove('show');
+    toast('success', `Account ${username} added${set_active ? ' (active)' : ''}`);
+
+    if (d.check) {
+      if (d.check.ok) {
+        const c = d.check;
+        const exp = c.expires_at
+          ? `, expires ${fmtDate(c.expires_at)}${c.days_left != null ? ` (${c.days_left}d left)` : ''}`
+          : '';
+        toast(c.premium ? 'success' : 'info', `Mobilism verify: ${c.premium ? 'Premium' : 'Not premium'}${c.plan ? ` — ${c.plan}` : ''}${exp}`);
+      } else {
+        toast('error', `Verify failed: ${d.check.error || 'unknown error'}`);
+      }
+    }
+
+    loadProviders();
+  } catch {
+    showError('Network error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '+ Add Account';
+  }
+}
+
 async function loadProviders() {
   try {
     const d = await api('GET', '/api/provider/accounts');
@@ -625,7 +694,7 @@ async function loadProviders() {
         ${!a.premium ? `<button class="btn-sm" style="background:var(--ac);color:white" onclick="activatePremium(${a.id},'${esc(a.username)}')">Premium</button>` : ''}
         <button class="btn-sm red" onclick="deleteProvider(${a.id})">Del</button>
       </td>
-    </tr>`}).join('') || '<tr><td colspan="6"><div class="empty-state"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 1h16a2 2 0 012 2v18a2 2 0 01-2 2H4a2 2 0 01-2-2V3a2 2 0 012-2zm1 4v2h14V5H5zm0 4v2h14V9H5zm0 4v2h6v-2H5z"/></svg><p>No providers registered</p><small>Use Auto Register to add providers</small></div></td></tr>';
+    </tr>`}).join('') || '<tr><td colspan="6"><div class="empty-state"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 1h16a2 2 0 012 2v18a2 2 0 01-2 2H4a2 2 0 01-2-2V3a2 2 0 012-2zm1 4v2h14V5H5zm0 4v2h14V9H5zm0 4v2h6v-2H5z"/></svg><p>No providers registered</p><small>Use Add Account or Auto Register to add providers</small></div></td></tr>';
   } catch {}
 }
 
