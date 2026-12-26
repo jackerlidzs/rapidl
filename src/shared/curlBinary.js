@@ -20,7 +20,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { logger } = require('../utils/logger');
+
+// NOTE: this module is imported by build-time scripts (postinstall) where the
+// winston logger must NOT be loaded: logger.js creates file transports under
+// LOG_DIR (e.g. /var/data/logs), and the persistent disk is only mounted at
+// runtime on Render. Use console directly to keep the module dependency-free.
+function warn(msg) {
+  console.warn(`[curlBinary] ${msg}`);
+}
 
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const IMPERSONATE_TARGET = (process.env.CURL_IMPERSONATE_TARGET || 'chrome145').trim() || 'chrome145';
@@ -47,9 +54,9 @@ function ensureExecutable(filePath) {
   } catch {
     try {
       fs.chmodSync(filePath, 0o755);
-      logger.info(`[curlBinary] chmod 755 ${filePath}`);
+      warn(`chmod 755 ${filePath}`);
     } catch (err) {
-      logger.warn(`[curlBinary] Cannot chmod ${filePath}: ${err.message}`);
+      warn(`Cannot chmod ${filePath}: ${err.message}`);
     }
   }
 }
@@ -95,7 +102,7 @@ function resolveCurlPath() {
       return { path: envPath, source: 'CURLIMPERSONATE_PATH (PATH)' };
     }
 
-    logger.warn(`[curlBinary] CURLIMPERSONATE_PATH="${envPath}" does not exist — falling back to bundled binary`);
+    warn(`CURLIMPERSONATE_PATH="${envPath}" does not exist — falling back to bundled binary`);
   }
 
   for (const candidate of listBundledCandidates()) {
