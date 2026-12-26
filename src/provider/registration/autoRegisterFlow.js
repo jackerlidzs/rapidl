@@ -182,28 +182,57 @@ async function autoRegisterFull({ username, password, email: providedEmail, onSt
       };
     }
 
-    step(3, 'WAITING', 'Waiting for activation email...');
+    step(3, 'WAITING', `Waiting for activation email at ${email}...`);
     let pollCount = 0;
-    const matchingMsg = await waitForEmail(email, (msg) => {
+    const usernameLower = String(username).toLowerCase();
+    const contentCache = new Map();
+    let matchedContent = null;
+
+    const matchingMsg = await waitForEmail(email, async (msg) => {
       const subject = (msg.subject || msg.title || '').toLowerCase();
       const from = (msg.from || msg.sender || '').toLowerCase();
-      // Broad match: any email from mobilism OR mentioning mobilism in subject
-      const isFromMobilism = from.includes('mobilism') || from.includes('mbl');
-      const isMobilismSubject =
-        subject.includes('mobilism') ||
-        subject.includes('welcome to mobilism') ||
-        subject.includes('account activation');
-      const isActivation =
+      // The public Gmail mailbox is shared and receives unrelated mail, so only
+      // accept messages that clearly come from Mobilism or look like activation mail.
+      const isFromMobilism =
+        from.includes('mobilism') ||
+        from.includes('mbl') ||
+        subject.includes('mobilism');
+      const isActivationSubject =
         subject.includes('activation') ||
-        subject.includes('activate') ||
-        subject.includes('registration');
-      return isFromMobilism || isMobilismSubject || isActivation;
+        subject.includes('activate');
+      if (!isFromMobilism && !isActivationSubject) return false;
+
+      // The activation email contains "Username: <name>" — verify it belongs to
+      // this registration before accepting it from the shared public inbox.
+      const messageId = msg.messageId || msg.id || msg.message_id;
+      if (!messageId) return false;
+
+      let content = contentCache.get(messageId);
+      if (content === undefined) {
+        try {
+          const fullMsg = await getMessage(messageId);
+          content = fullMsg.content || fullMsg.body || fullMsg.html || JSON.stringify(fullMsg);
+        } catch (err) {
+          logger.warn(`Could not read email candidate ${messageId}: ${err.message}`);
+          return false;
+        }
+        contentCache.set(messageId, content);
+      }
+
+      if (!content.toLowerCase().includes(usernameLower)) return false;
+
+      matchedContent = content;
+      return true;
     }, {
       maxWaitMs: 180000,
-      intervalMs: 5000,
-      onPoll: (elapsed, msgCount) => {
+      intervalMs: 10000,
+      onPoll: (elapsed, msgCount, info) => {
         pollCount++;
-        onStep('WAITING', `[3/${totalSteps}] Polling inbox... (${Math.round(elapsed / 1000)}s elapsed, ${msgCount} msg${msgCount !== 1 ? 's' : ''} found, poll #${pollCount})`);
+        if (info && info.error) {
+          onStep('WAITING', `[3/${totalSteps}] Polling inbox... (${Math.round(elapsed / 1000)}s elapsed, poll #${pollCount}) — ${info.error.message}`);
+        } else {
+          onStep('WAITING', `[3/${totalSteps}] Polling inbox... (${Math.round(elapsed / 1000)}s elapsed, ${msgCount} msg${msgCount !== 1 ? 's' : ''} found, poll #${pollCount})`);
+        }
       },
     });
 
@@ -213,15 +242,7 @@ async function autoRegisterFull({ username, password, email: providedEmail, onSt
     await randomDelay(1000, 2000);
 
     // Step 5: Read email and extract activation link
-    const messageId = matchingMsg.messageId || matchingMsg.id || matchingMsg.message_id;
-    
-    let emailContent;
-    if (messageId) {
-      const fullMsg = await getMessage(messageId);
-      emailContent = fullMsg.content || fullMsg.body || fullMsg.html || JSON.stringify(fullMsg);
-    } else {
-      emailContent = matchingMsg.content || matchingMsg.body || matchingMsg.html || JSON.stringify(matchingMsg);
-    }
+    const emailContent = matchedContent;
 
     const activationLink = extractActivationLink(emailContent);
     if (!activationLink) {
