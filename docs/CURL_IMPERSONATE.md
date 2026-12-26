@@ -49,7 +49,18 @@ Mobilism đều thất bại, dẫn tới:
    thay vì báo nhầm "Cloudflare blocked".
    Việc nhận diện Cloudflare cũng đã chính xác hơn: script JSD bình thường của
    Cloudflare (`/cdn-cgi/challenge-platform/scripts/jsd/main.js`) không còn bị
-   coi là challenge.
+   coi là challenge. Khi phát hiện challenge thật, log ghi rõ marker và
+   `<title>` của trang, ví dụ:
+   ```
+   ✕ Cloudflare challenge from Mobilism (user, pw: mobilism0000, 6626 bytes, host: https://dl.mobilism.org, marker: just a moment, title: "Just a moment...")
+   ```
+
+5. Mobilism downloader chạy trên 2 hostname phục vụ cùng một app:
+   `mblservices.org` và `dl.mobilism.org`. Code thử `mblservices.org` trước, nếu
+   gặp Cloudflare challenge thì tự động fallback sang `dl.mobilism.org` (hoặc
+   ngược lại nếu đặt `MOBILISM_DL_BASE`). Lý do: IP datacenter của Render có thể
+   bị Cloudflare challenge riêng trên `dl.mobilism.org` trong khi
+   `mblservices.org` vẫn truy cập được.
 
 ## Biến môi trường
 
@@ -58,6 +69,7 @@ Mobilism đều thất bại, dẫn tới:
 | `CURLIMPERSONATE_PATH` | *(tự tìm trong `bin/`)* | Ép dùng binary cụ thể (phải hỗ trợ `--impersonate chrome145`) |
 | `CURL_IMPERSONATE_TARGET` | `chrome145` | Target của `--impersonate` |
 | `CURL_PROXY` | *(không)* | Proxy cho curl-impersonate, ví dụ `http://user:pass@host:port` hoặc `socks5h://user:pass@host:port`. Dùng khi IP của Render bị Cloudflare chặn. |
+| `MOBILISM_DL_BASE` | *(tự động)* | URL downloader của Mobilism. Mặc định thử `https://mblservices.org/amember/downloader/downloader/app/bindex3.php` trước, fallback `https://dl.mobilism.org/...`. |
 | `CURL_IMPERSONATE_VERSION` | `v2.5.0` | Phiên bản release dùng khi tải binary |
 | `CURL_SETUP_FORCE` | `0` | `1` = tải lại binary kể cả khi binary hiện tại chạy được |
 | `CURL_SETUP_SKIP` | `0` | `1` = bỏ qua bước tải binary |
@@ -69,5 +81,6 @@ npm run setup:curl                 # tải/kiểm tra binary
 node tests/test-curl-binary.js     # in đường dẫn, version, kết quả validate
 ```
 
-Nếu `CURL_PROXY` chưa cần thiết nhưng Render vẫn bị Cloudflare chặn, hãy đặt
-`CURL_PROXY` trên Render Dashboard rồi deploy lại.
+Nếu cả hai hostname đều bị Cloudflare chặn từ IP của Render, hãy đặt
+`CURL_PROXY` (proxy dân dụng/ISP không bị Cloudflare chặn) trên Render
+Dashboard rồi deploy lại.

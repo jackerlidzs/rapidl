@@ -10,9 +10,17 @@ const fs = require('fs');
 const { getDb } = require('../../db/database');
 const { logStep, logger } = require('../../utils/logger');
 const { validateCurlBinary } = require('../../shared/curlBinary');
-const { isCloudflareChallenge } = require('../../shared/helpers');
+const { isCloudflareChallenge, getCloudflareChallengeInfo } = require('../../shared/helpers');
 
-const DL_MOBILISM_URL = 'https://dl.mobilism.org/amember/downloader/downloader/app/bindex3.php';
+// The same downloader app is served on both hosts. dl.mobilism.org challenges
+// some datacenter IPs (e.g. Render) while mblservices.org is reachable, so try
+// mblservices.org first and fall back to dl.mobilism.org.
+const DL_MOBILISM_URLS = [...new Set([
+  (process.env.MOBILISM_DL_BASE || '').trim(),
+  'https://mblservices.org/amember/downloader/downloader/app/bindex3.php',
+  'https://dl.mobilism.org/amember/downloader/downloader/app/bindex3.php',
+].filter(Boolean))];
+const DL_MOBILISM_URL = DL_MOBILISM_URLS[0];
 const MBL_LOGIN_URL = 'https://mblservices.org/amember/login';
 const MBL_MEMBER_URL = 'https://mblservices.org/amember/member';
 const DL_PASSWORD = 'mobilism0000';
@@ -136,51 +144,66 @@ async function checkMblServices(username) {
 }
 
 /**
- * Check a single account on dl.mobilism.org — auth test only.
+ * Check a single account on the Mobilism downloader — auth test only.
+ * Tries every downloader hostname and skips Cloudflare challenge pages.
  *
  * @param {string} username
- * @returns {Promise<{ authOk: boolean, rgAvailable: boolean|null, detail: string }>}
+ * @returns {Promise<{ authOk: boolean, rgAvailable: boolean|null, detail: string, host?: string }>}
  */
 async function checkDlMobilism(username) {
   const { curlImpersonate } = require('../../shared/helpers');
   const postBody = `username=${encodeURIComponent(username)}&password=${encodeURIComponent(DL_PASSWORD)}`;
 
+  let lastCloudflare = null;
   try {
-    const { stdout } = await curlImpersonate([
-      '-s', '--compressed', '-L',
-      '--connect-timeout', '15', '--max-time', '30',
-      '-X', 'POST',
-      '-H', 'Content-Type: application/x-www-form-urlencoded',
-      '-H', 'Origin: https://dl.mobilism.org',
-      '-H', `Referer: ${DL_MOBILISM_URL}`,
-      '-d', postBody,
-      DL_MOBILISM_URL,
-    ]);
+    for (const dlUrl of DL_MOBILISM_URLS) {
+      const dlOrigin = new URL(dlUrl).origin;
+      const { stdout } = await curlImpersonate([
+        '-s', '--compressed', '-L',
+        '--connect-timeout', '15', '--max-time', '30',
+        '-X', 'POST',
+        '-H', 'Content-Type: application/x-www-form-urlencoded',
+        '-H', `Origin: ${dlOrigin}`,
+        '-H', `Referer: ${dlUrl}`,
+        '-d', postBody,
+        dlUrl,
+      ]);
 
-    const lower = (stdout || '').toLowerCase();
+      const lower = (stdout || '').toLowerCase();
 
-    if (lower.includes('username or password is incorrect'))
-      return { authOk: false, rgAvailable: null, detail: 'Wrong password' };
-    if (lower.includes('not a premium member'))
-      return { authOk: false, rgAvailable: null, detail: 'Not premium' };
-    if (lower.includes('premium has expired') || lower.includes('account expired') || lower.includes('renew account'))
-      return { authOk: false, rgAvailable: null, detail: 'Premium expired' };
-    if (lower.includes('account is not active'))
-      return { authOk: false, rgAvailable: null, detail: 'Account not active' };
-    if (lower.includes("try 'mobilism0000'") || lower.includes("try &#39;mobilism0000&#39;"))
-      return { authOk: false, rgAvailable: null, detail: 'Need mobilism0000 password' };
-    if (lower.includes('download-link not found') || lower.includes('rg temporarily not available') || lower.includes('temporarily not available'))
-      return { authOk: true, rgAvailable: false, detail: 'Auth OK, RG upstream down' };
-    if (lower.includes('no download link'))
-      return { authOk: true, rgAvailable: null, detail: 'Auth OK' };
-    if (isCloudflareChallenge(stdout))
-      return { authOk: false, rgAvailable: null, detail: 'Cloudflare blocked' };
+      if (isCloudflareChallenge(stdout)) {
+        const cf = getCloudflareChallengeInfo(stdout);
+        lastCloudflare = `${dlOrigin}: marker "${cf ? cf.marker : 'unknown'}"${cf && cf.title ? `, title "${cf.title}"` : ''}`;
+        continue; // Try the next downloader hostname
+      }
 
-    // If we got a decent response without error keywords, auth is likely OK
-    if ((stdout || '').length > 500)
-      return { authOk: true, rgAvailable: null, detail: 'Auth OK (unrecognized response)' };
+      if (lower.includes('username or password is incorrect'))
+        return { authOk: false, rgAvailable: null, detail: 'Wrong password', host: dlOrigin };
+      if (lower.includes('not a premium member'))
+        return { authOk: false, rgAvailable: null, detail: 'Not premium', host: dlOrigin };
+      if (lower.includes('premium has expired') || lower.includes('account expired') || lower.includes('renew account'))
+        return { authOk: false, rgAvailable: null, detail: 'Premium expired', host: dlOrigin };
+      if (lower.includes('account is not active'))
+        return { authOk: false, rgAvailable: null, detail: 'Account not active', host: dlOrigin };
+      if (lower.includes("try 'mobilism0000'") || lower.includes("try &#39;mobilism0000&#39;"))
+        return { authOk: false, rgAvailable: null, detail: 'Need mobilism0000 password', host: dlOrigin };
+      if (lower.includes('download-link not found') || lower.includes('rg temporarily not available') || lower.includes('temporarily not available'))
+        return { authOk: true, rgAvailable: false, detail: 'Auth OK, RG upstream down', host: dlOrigin };
+      if (lower.includes('no download link'))
+        return { authOk: true, rgAvailable: null, detail: 'Auth OK', host: dlOrigin };
 
-    return { authOk: false, rgAvailable: null, detail: `Unknown response (${(stdout || '').length} bytes)` };
+      // If we got a decent response without error keywords, auth is likely OK
+      if ((stdout || '').length > 500)
+        return { authOk: true, rgAvailable: null, detail: 'Auth OK (unrecognized response)', host: dlOrigin };
+
+      return { authOk: false, rgAvailable: null, detail: `Unknown response (${(stdout || '').length} bytes)`, host: dlOrigin };
+    }
+
+    return {
+      authOk: false,
+      rgAvailable: null,
+      detail: `Cloudflare blocked${lastCloudflare ? ` (${lastCloudflare})` : ''}`,
+    };
   } catch (err) {
     return { authOk: false, rgAvailable: null, detail: `Error: ${err.message}` };
   }
@@ -238,12 +261,13 @@ async function deepHealthCheck() {
 
     // Check dl.mobilism.org
     const dl = await checkDlMobilism(account.username);
+    const dlHost = dl.host ? ` (${dl.host})` : '';
     if (dl.authOk) {
-      logStep('HEALTH', `  dl.mobilism.org: ✓ ${dl.detail}`);
+      logStep('HEALTH', `  dl.mobilism.org: ✓ ${dl.detail}${dlHost}`);
       dlOk++;
       if (dl.rgAvailable === true) rgAvailable = true;
     } else {
-      logStep('HEALTH', `  dl.mobilism.org: ✕ ${dl.detail}`);
+      logStep('HEALTH', `  dl.mobilism.org: ✕ ${dl.detail}${dlHost}`);
       dlFail++;
     }
 
@@ -270,6 +294,7 @@ async function deepHealthCheck() {
         status: dl.authOk ? 'ok' : 'fail',
         rg_available: dl.rgAvailable,
         detail: dl.detail,
+        host: dl.host || null,
       },
       db_updated: {
         premium: isPremium,

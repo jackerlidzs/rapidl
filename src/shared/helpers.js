@@ -55,27 +55,58 @@ function curlImpersonate(args) {
 }
 
 /**
+ * Strings that only appear on an actual Cloudflare challenge/block page.
+ * Keep this list narrow: normal pages behind Cloudflare include a JSD script
+ * referencing `/cdn-cgi/challenge-platform/scripts/jsd/main.js` and
+ * `window.__CF$cv$params`, so those (and a bare mention of "cloudflare") must
+ * NOT be treated as a blocked request.
+ */
+const CLOUDFLARE_CHALLENGE_MARKERS = [
+  'just a moment',
+  '_cf_chl_opt',
+  'cf-browser-verification',
+  'attention required! | cloudflare',
+  'enable javascript and cookies to continue',
+  'checking if the site connection is secure',
+  'error 1020',
+];
+
+/**
  * Detect an actual Cloudflare challenge/block page.
- * Normal pages behind Cloudflare include a JSD script referencing
- * `/cdn-cgi/challenge-platform/scripts/jsd/main.js`, so that string (and a
- * bare mention of "cloudflare") must NOT be treated as a blocked request.
  *
  * @param {string} html
  * @returns {boolean}
  */
 function isCloudflareChallenge(html) {
-  if (!html) return false;
+  return !!getCloudflareChallengeInfo(html);
+}
+
+/**
+ * Like isCloudflareChallenge() but returns what matched, for diagnostics.
+ *
+ * @param {string} html
+ * @returns {{ marker: string, title: string } | null}
+ */
+function getCloudflareChallengeInfo(html) {
+  if (!html) return null;
   const lower = html.toLowerCase();
-  return (
-    lower.includes('just a moment') ||
-    lower.includes('_cf_chl_opt') ||
-    lower.includes('cf-browser-verification') ||
-    lower.includes('attention required! | cloudflare') ||
-    lower.includes('enable javascript and cookies to continue') ||
-    lower.includes('checking if the site connection is secure') ||
-    lower.includes('error 1020') ||
-    (lower.includes('<title>access denied') && lower.includes('cloudflare'))
-  );
+  for (const marker of CLOUDFLARE_CHALLENGE_MARKERS) {
+    if (lower.includes(marker)) {
+      const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+      return {
+        marker,
+        title: (titleMatch ? titleMatch[1] : '').trim().substring(0, 100),
+      };
+    }
+  }
+  if (lower.includes('<title>access denied') && lower.includes('cloudflare')) {
+    const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+    return {
+      marker: '<title>access denied + cloudflare',
+      title: (titleMatch ? titleMatch[1] : '').trim().substring(0, 100),
+    };
+  }
+  return null;
 }
 
 /**
@@ -321,6 +352,8 @@ module.exports = {
   curlImpersonate,
   buildCookieString,
   isCloudflareChallenge,
+  getCloudflareChallengeInfo,
+  CLOUDFLARE_CHALLENGE_MARKERS,
   extractFileInfo,
   extractDownloadLink,
   checkRapidgatorLink,

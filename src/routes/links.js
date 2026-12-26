@@ -51,6 +51,7 @@ const {
   curlImpersonate,
   buildCookieString,
   isCloudflareChallenge,
+  getCloudflareChallengeInfo,
   extractFileInfo,
   extractDownloadLink,
   checkRapidgatorLink,
@@ -62,7 +63,16 @@ const { getActiveAccount, getAllPremiumAccounts } = require('../provider/pool/ac
 const { verifyTurnstile, isTurnstileEnabled } = require('../utils/turnstile');
 
 // ─── Mobilism downloader endpoint ────────────────────
-const MOBILISM_DL_BASE = 'https://dl.mobilism.org/amember/downloader/downloader/app/bindex3.php';
+// The same downloader app is served on both hosts. Cloudflare's challenge rules
+// can differ per hostname: dl.mobilism.org challenges datacenter IPs (e.g.
+// Render) while mblservices.org is reachable, so try mblservices.org first and
+// fall back to dl.mobilism.org (or another URL via MOBILISM_DL_BASE env var).
+const MOBILISM_DL_BASES = [...new Set([
+  (process.env.MOBILISM_DL_BASE || '').trim(),
+  'https://mblservices.org/amember/downloader/downloader/app/bindex3.php',
+  'https://dl.mobilism.org/amember/downloader/downloader/app/bindex3.php',
+].filter(Boolean))];
+const MOBILISM_DL_BASE = MOBILISM_DL_BASES[0];
 
 // ─── Wait time per role (countdown before download, in seconds) ───
 const WAIT_TIMES = {
@@ -103,131 +113,143 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
   // Track if we got an upstream error (auth OK but RG unavailable)
   let upstreamError = false;
   let cloudflareBlocked = false;
+  let mobilismReached = false;
   let lastError = null;
   let lastShortResponse = null;
   let curlSpawnFailed = false;
 
   outer:
-  for (const urlVariant of urlVariants) {
-    for (const pass of passwords) {
-      try {
-        const mobilismUrl = `${MOBILISM_DL_BASE}?dl=${urlVariant}`;
-        const postBody = `username=${encodeURIComponent(account.username)}&password=${encodeURIComponent(pass)}`;
-        const pwLabel = pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw';
+  for (const dlBase of MOBILISM_DL_BASES) {
+    const dlOrigin = new URL(dlBase).origin;
+    for (const urlVariant of urlVariants) {
+      for (const pass of passwords) {
+        try {
+          const mobilismUrl = `${dlBase}?dl=${urlVariant}`;
+          const postBody = `username=${encodeURIComponent(account.username)}&password=${encodeURIComponent(pass)}`;
+          const pwLabel = pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw';
 
-        const cookieStr = buildCookieString();
-        const args = [
-          '-s', '--compressed', '-L',
-          '--connect-timeout', '15',
-          '--max-time', '60',
-          '-X', 'POST',
-          '-H', 'Content-Type: application/x-www-form-urlencoded',
-          '-H', `Origin: https://dl.mobilism.org`,
-          '-H', `Referer: ${mobilismUrl}`,
-          '-d', postBody,
-        ];
+          const cookieStr = buildCookieString();
+          const args = [
+            '-s', '--compressed', '-L',
+            '--connect-timeout', '15',
+            '--max-time', '60',
+            '-X', 'POST',
+            '-H', 'Content-Type: application/x-www-form-urlencoded',
+            '-H', `Origin: ${dlOrigin}`,
+            '-H', `Referer: ${mobilismUrl}`,
+            '-d', postBody,
+          ];
 
-        if (cookieStr) {
-          args.push('-b', cookieStr);
-        }
-
-        args.push(mobilismUrl);
-
-        const { stdout, stderr } = await curlImpersonate(args);
-
-        if (!stdout || stdout.length < 100) {
-          lastShortResponse = `short response (${stdout ? stdout.length : 0} bytes)${stderr ? `: ${stderr.trim().substring(0, 150)}` : ''}`;
-          logStep('LINKS', `Empty/short Mobilism response (${stdout ? stdout.length : 0} bytes, pw: ${pwLabel}), trying next`);
-          continue; // Try next password
-        }
-
-        // An actual Cloudflare challenge means the request never reached Mobilism.
-        // Trying another password or URL variant will not help.
-        if (isCloudflareChallenge(stdout)) {
-          logStep('LINKS', `✕ Cloudflare challenge from Mobilism (${account.username}, pw: ${pwLabel}, ${stdout.length} bytes)`);
-          cloudflareBlocked = true;
-          break outer;
-        }
-
-        // ── Detect Mobilism error messages BEFORE parsing links ──
-        const lowerHtml = stdout.toLowerCase();
-
-        // Auth errors → try next password
-        const isAuthError =
-          lowerHtml.includes('username or password is incorrect') ||
-          lowerHtml.includes('not a premium member') ||
-          lowerHtml.includes('premium has expired') ||
-          lowerHtml.includes('account is not active') ||
-          lowerHtml.includes('try \'mobilism0000\'') ||
-          lowerHtml.includes('try &#39;mobilism0000&#39;');
-
-        if (isAuthError) {
-          logStep('LINKS', `Mobilism auth failed (pw: ${pwLabel}): incorrect credentials`);
-          continue; // Try next password
-        }
-
-        // Upstream errors → Mobilism authenticated OK but RG service is down
-        const isUpstreamError =
-          lowerHtml.includes('download-link not found') ||
-          lowerHtml.includes('rg temporarily not available') ||
-          lowerHtml.includes('temporarily not available');
-
-        if (isUpstreamError) {
-          logStep('LINKS', `⚠️ Mobilism upstream error (pw: ${pwLabel}, url: ${urlVariant}): RG temporarily not available`);
-          upstreamError = true;
-          // Don't try other passwords — auth worked, issue is upstream
-          break;
-        }
-
-        // Account expired error
-        if (lowerHtml.includes('account expired') || lowerHtml.includes('renew account')) {
-          logStep('LINKS', `Mobilism account ${account.username} expired on dl.mobilism.org`);
-          return { success: false, error: `Account ${account.username} expired on dl.mobilism.org` };
-        }
-
-        // Extract download link from Mobilism response
-        const extracted = extractDownloadLink(stdout);
-        const fileInfo = extractFileInfo(stdout);
-
-        // Filter: bestGuess must NOT be a forum/help link
-        let directUrl = extracted.bestGuess;
-        if (directUrl) {
-          const isForum = directUrl.includes('forum.mobilism.org/viewtopic') ||
-                          directUrl.includes('mblservices.org/amember/login') ||
-                          directUrl.includes('forum.mobilism.me');
-          if (isForum) {
-            logStep('LINKS', `Filtered out forum link: ${directUrl}`);
-            directUrl = null;
+          if (cookieStr) {
+            args.push('-b', cookieStr);
           }
+
+          args.push(mobilismUrl);
+
+          const { stdout, stderr } = await curlImpersonate(args);
+
+          if (!stdout || stdout.length < 100) {
+            lastShortResponse = `short response (${stdout ? stdout.length : 0} bytes)${stderr ? `: ${stderr.trim().substring(0, 150)}` : ''}`;
+            logStep('LINKS', `Empty/short Mobilism response (${stdout ? stdout.length : 0} bytes, pw: ${pwLabel}, host: ${dlOrigin}), trying next`);
+            continue; // Try next password
+          }
+
+          // An actual Cloudflare challenge means the request never reached Mobilism.
+          // Trying another password or URL variant on this host will not help,
+          // but another downloader hostname may not be challenged.
+          if (isCloudflareChallenge(stdout)) {
+            const cf = getCloudflareChallengeInfo(stdout);
+            logStep('LINKS', `✕ Cloudflare challenge from Mobilism (${account.username}, pw: ${pwLabel}, ${stdout.length} bytes, host: ${dlOrigin}, marker: ${cf ? cf.marker : 'unknown'}, title: "${cf ? cf.title : ''}")`);
+            cloudflareBlocked = true;
+            continue outer;
+          }
+
+          mobilismReached = true;
+          cloudflareBlocked = false;
+
+          // ── Detect Mobilism error messages BEFORE parsing links ──
+          const lowerHtml = stdout.toLowerCase();
+
+          // Auth errors → try next password
+          const isAuthError =
+            lowerHtml.includes('username or password is incorrect') ||
+            lowerHtml.includes('not a premium member') ||
+            lowerHtml.includes('premium has expired') ||
+            lowerHtml.includes('account is not active') ||
+            lowerHtml.includes('try \'mobilism0000\'') ||
+            lowerHtml.includes('try &#39;mobilism0000&#39;');
+
+          if (isAuthError) {
+            logStep('LINKS', `Mobilism auth failed (pw: ${pwLabel}): incorrect credentials`);
+            continue; // Try next password
+          }
+
+          // Upstream errors → Mobilism authenticated OK but RG service is down
+          const isUpstreamError =
+            lowerHtml.includes('download-link not found') ||
+            lowerHtml.includes('rg temporarily not available') ||
+            lowerHtml.includes('temporarily not available');
+
+          if (isUpstreamError) {
+            logStep('LINKS', `⚠️ Mobilism upstream error (pw: ${pwLabel}, url: ${urlVariant}): RG temporarily not available`);
+            upstreamError = true;
+            // Don't try other passwords — auth worked, issue is upstream
+            break;
+          }
+
+          // Account expired error
+          if (lowerHtml.includes('account expired') || lowerHtml.includes('renew account')) {
+            logStep('LINKS', `Mobilism account ${account.username} expired on ${dlOrigin}`);
+            return { success: false, error: `Account ${account.username} expired on Mobilism downloader` };
+          }
+
+          // Extract download link from Mobilism response
+          const extracted = extractDownloadLink(stdout);
+          const fileInfo = extractFileInfo(stdout);
+
+          // Filter: bestGuess must NOT be a forum/help link
+          let directUrl = extracted.bestGuess;
+          if (directUrl) {
+            const isForum = directUrl.includes('forum.mobilism.org/viewtopic') ||
+                            directUrl.includes('mblservices.org/amember/login') ||
+                            directUrl.includes('forum.mobilism.me');
+            if (isForum) {
+              logStep('LINKS', `Filtered out forum link: ${directUrl}`);
+              directUrl = null;
+            }
+          }
+
+          if (directUrl) {
+            logStep('LINKS', `✓ Download link found via ${account.username} (pw: ${pwLabel})`);
+            return {
+              success: true,
+              directUrl,
+              filename: fileInfo.filename,
+              fileSize: fileInfo.size,
+              allLinks: extracted,
+            };
+          }
+
+          // No valid download link found (but no error either — might be processing page)
+          logStep('LINKS', `No download link in response (${stdout.length} bytes, pw: ${pwLabel}, host: ${dlOrigin}), trying next`);
+
+        } catch (err) {
+          lastError = err.message;
+          if (isCurlSpawnError(err)) curlSpawnFailed = true;
+          logStep('LINKS', `Error with password ${pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw'}: ${err.message}`);
         }
-
-        if (directUrl) {
-          logStep('LINKS', `✓ Download link found via ${account.username} (pw: ${pwLabel})`);
-          return {
-            success: true,
-            directUrl,
-            filename: fileInfo.filename,
-            fileSize: fileInfo.size,
-            allLinks: extracted,
-          };
-        }
-
-        // No valid download link found (but no error either — might be processing page)
-        logStep('LINKS', `No download link in response (${stdout.length} bytes, pw: ${pwLabel}), trying next`);
-
-      } catch (err) {
-        lastError = err.message;
-        if (isCurlSpawnError(err)) curlSpawnFailed = true;
-        logStep('LINKS', `Error with password ${pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw'}: ${err.message}`);
       }
     }
+    // The first host that actually reached Mobilism is enough; don't retry the
+    // same credentials against the other downloader hostname.
+    if (mobilismReached) break;
   }
 
   // Return specific error message depending on what happened
-  if (cloudflareBlocked) {
+  if (cloudflareBlocked && !mobilismReached) {
     return {
       success: false,
-      error: 'Mobilism request was blocked by Cloudflare (curl-impersonate missing/incompatible or server IP blocked). Check the curl-impersonate binary at startup.',
+      error: 'Mobilism request was blocked by Cloudflare on all downloader hosts (server IP blocked). Set CURL_PROXY or try another host/region.',
       isCloudflare: true,
     };
   }
@@ -923,28 +945,37 @@ router.post('/inspect', authRequired, adminOnly, async (req, res) => {
     }
 
     const cleanUrl = url.replace(/#.*$/, '');
-    const mobilismUrl = `${MOBILISM_DL_BASE}?dl=${cleanUrl}`;
-    // Use mobilism0000 for dl.mobilism.org (account.password is the forum password)
+    // Use mobilism0000 for the downloader app (account.password is the forum password)
     const postBody = `username=${encodeURIComponent(account.username)}&password=${encodeURIComponent('mobilism0000')}`;
 
     const cookieStr = buildCookieString();
-    const args = [
-      '-s', '--compressed', '-L',
-      '--connect-timeout', '15',
-      '--max-time', '60',
-      '-X', 'POST',
-      '-H', 'Content-Type: application/x-www-form-urlencoded',
-      '-H', `Origin: https://dl.mobilism.org`,
-      '-d', postBody,
-    ];
+    let mobilismUrl = '';
+    let stdout = '';
+    let cfInfo = null;
+    for (const dlBase of MOBILISM_DL_BASES) {
+      const dlOrigin = new URL(dlBase).origin;
+      mobilismUrl = `${dlBase}?dl=${cleanUrl}`;
+      const args = [
+        '-s', '--compressed', '-L',
+        '--connect-timeout', '15',
+        '--max-time', '60',
+        '-X', 'POST',
+        '-H', 'Content-Type: application/x-www-form-urlencoded',
+        '-H', `Origin: ${dlOrigin}`,
+        '-d', postBody,
+      ];
 
-    if (cookieStr) {
-      args.push('-b', cookieStr);
+      if (cookieStr) {
+        args.push('-b', cookieStr);
+      }
+
+      args.push(mobilismUrl);
+
+      ({ stdout } = await curlImpersonate(args));
+      cfInfo = getCloudflareChallengeInfo(stdout);
+      if (!cfInfo) break;
+      logStep('LINKS', `Inspect: Cloudflare challenge from ${dlOrigin} (marker: ${cfInfo.marker}), trying next host`);
     }
-
-    args.push(mobilismUrl);
-
-    const { stdout } = await curlImpersonate(args);
 
     const fileInfo = extractFileInfo(stdout);
     const extractedLinks = extractDownloadLink(stdout);
@@ -952,6 +983,7 @@ router.post('/inspect', authRequired, adminOnly, async (req, res) => {
     return res.json({
       url,
       mobilismUrl,
+      cloudflare: cfInfo,
       fileInfo,
       extractedLinks,
       rawLength: stdout.length,
