@@ -69,13 +69,21 @@ app.use(cors({
 // Rate limits: relaxed in dev, strict in production
 
 // Global rate limit: 100 req/15min (prod) or 1000 req/15min (dev)
+// Mounted at /api/, so req.path is relative to that prefix (e.g. "/cloud/:id/file").
+// Media streaming is exempt: a video player fires one Range request per
+// seek/chunk and would exhaust the 100 req/15min budget within seconds,
+// stalling playback with 429s. The cloud file route still requires a signed
+// file token or a valid login and only serves stored bytes.
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: IS_PROD ? 100 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
-  skip: (req) => req.path === '/health' || req.path.startsWith('/api/payment/webhook'),
+  skip: (req) =>
+    req.path === '/health' ||
+    req.path.startsWith('/payment/webhook') ||
+    ((req.method === 'GET' || req.method === 'HEAD') && /^\/cloud\/[^/]+\/file$/.test(req.path)),
 });
 app.use('/api/', globalLimiter);
 
