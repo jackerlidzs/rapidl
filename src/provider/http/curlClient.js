@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { logger } = require('../../utils/logger');
+const { resolveCookieFile } = require('../../shared/paths');
 const {
   CURL_PATH,
   IMPERSONATE_TARGET,
@@ -57,7 +58,7 @@ function ensureCookieDir(cookiePath) {
  * @returns {string} Cookie file path
  */
 function getCookieFile() {
-  const cookiePath = process.env.COOKIE_FILE || './cookies/provider_session.txt';
+  const cookiePath = resolveCookieFile();
   ensureCookieDir(cookiePath);
   return cookiePath;
 }

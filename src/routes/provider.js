@@ -25,6 +25,7 @@ const router = express.Router();
 const { authRequired, adminOnly } = require('../auth/middleware');
 const { getDb } = require('../db/database');
 const { logStep, logger } = require('../utils/logger');
+const { resolveCookieFile } = require('../shared/paths');
 
 // Provider modules
 const { registerAccount } = require('../provider/registration/registerFlow');
@@ -172,7 +173,7 @@ router.post('/register', async (req, res) => {
 
   try {
     // Clear stale cookies
-    const cookiePath = process.env.COOKIE_FILE || './cookies/provider_session.txt';
+    const cookiePath = resolveCookieFile();
     try { fs.unlinkSync(cookiePath); } catch (e) {}
 
     const result = await registerAccount({ username, email, password });
@@ -353,7 +354,7 @@ router.get('/activate-premium/stream', async (req, res) => {
   sendEvent('INIT', `Starting premium activation for ${account.username}`);
 
   try {
-    const cookiePath = process.env.COOKIE_FILE || './cookies/provider_session.txt';
+    const cookiePath = resolveCookieFile();
     try { fs.unlinkSync(cookiePath); } catch (e) {}
 
     const result = await activatePremiumTrial({
@@ -389,7 +390,7 @@ router.post('/activate-premium', async (req, res) => {
   logStep('PROVIDER', `Activating premium for: ${account.username}`);
 
   try {
-    const cookiePath = process.env.COOKIE_FILE || './cookies/provider_session.txt';
+    const cookiePath = resolveCookieFile();
     try { fs.unlinkSync(cookiePath); } catch (e) {}
 
     const result = await activatePremiumTrial({

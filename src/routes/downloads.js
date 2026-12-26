@@ -35,6 +35,7 @@ const state = require('../shared/state');
 const { curlImpersonate, formatBytesServer, CURL_PATH } = require('../shared/helpers');
 const { IMPERSONATE_TARGET, getProxyArgs, describeCurlError } = require('../shared/curlBinary');
 const { checkDiskSpace, formatBytes } = require('../utils/scheduler');
+const { DOWNLOAD_DIR } = require('../shared/paths');
 const {
   getMediaType,
   parseRangeHeader,
@@ -163,7 +164,7 @@ function proxyAccessOnly(req, res, next) {
   next();
 }
 
-const DOWNLOADS_DIR = path.resolve(process.env.DOWNLOAD_DIR || './downloads');
+const DOWNLOADS_DIR = DOWNLOAD_DIR;
 
 // ─── Speed limits by role (bytes/sec) — defaults, overridden by DB settings ──
 const SPEED_LIMIT_DEFAULTS = {

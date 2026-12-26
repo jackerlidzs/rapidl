@@ -22,6 +22,8 @@ const { randomDelay } = require('../../utils/delay');
 const { logger, logStep } = require('../../utils/logger');
 const cheerio = require('cheerio');
 const fs = require('fs');
+const path = require('path');
+const { COOKIE_DIR, resolveCookieFile } = require('../../shared/paths');
 
 /** Maximum retries when username/email is already taken */
 const MAX_REGISTER_RETRIES = 3;
@@ -107,7 +109,7 @@ async function autoRegisterFull({ username, password, email: providedEmail, onSt
     step(1, 'START', `Starting ${skipPremium ? 'register-only' : 'auto-register'} for ${username}`);
     logStep('REGISTER', `${skipPremium ? 'REGISTER-ONLY' : 'AUTO-REGISTER'}: ${username}`);
 
-    const cookiePath = process.env.COOKIE_FILE || './cookies/provider_session.txt';
+    const cookiePath = resolveCookieFile();
     let email;
     let regResult;
 
@@ -324,7 +326,7 @@ async function autoRegisterFull({ username, password, email: providedEmail, onSt
       let planName = null;
       try {
         const { curlImpersonate } = require('../../shared/helpers');
-        const ckFile = `./cookies/check_${username}.txt`;
+        const ckFile = path.join(COOKIE_DIR, `check_${username}.txt`);
         try { fs.unlinkSync(ckFile); } catch (e) {}
 
         await curlImpersonate([

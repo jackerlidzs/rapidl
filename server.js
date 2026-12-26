@@ -3,27 +3,27 @@
  * Entry point: middleware setup, route mounting, startup sequence.
  */
 
-require('dotenv').config();
-const express = require('express');
 const path = require('path');
+// Load .env from the project root so configuration is the same regardless of
+// the directory the server was started from.
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const express = require('express');
 const fs = require('fs');
 const cookieParser = require('cookie-parser');
 
 // ─── Core Modules ─────────────────────────────
-const { initDatabase, getDb, closeDb } = require('./src/db/database');
+const { initDatabase, getDb, getDbPath, closeDb } = require('./src/db/database');
 const { logger, logStep } = require('./src/utils/logger');
 const { initScheduler } = require('./src/utils/scheduler');
 const { startupCleanup } = require('./src/utils/scheduler');
 const { isTurnstileEnabled } = require('./src/utils/turnstile');
+const { DOWNLOAD_DIR: DOWNLOADS_DIR, COOKIE_DIR, LOG_DIR } = require('./src/shared/paths');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // ─── Ensure directories exist ─────────────────
-const DOWNLOADS_DIR = path.resolve(process.env.DOWNLOAD_DIR || './downloads');
-const COOKIE_DIR = path.resolve('./cookies');
-const LOG_DIR = path.resolve(process.env.LOG_DIR || './logs');
 [DOWNLOADS_DIR, COOKIE_DIR, LOG_DIR].forEach(dir => {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 });
@@ -235,7 +235,11 @@ async function startup() {
     // 1. Initialize database
     logStep('STARTUP', 'Initializing database...');
     const db = initDatabase();
-    logStep('STARTUP', '✓ Database ready');
+    const dbFile = getDbPath();
+    logStep('STARTUP', `✓ Database ready: ${dbFile}`);
+    if (process.env.RENDER && !dbFile.startsWith('/var/data')) {
+      logger.warn(`Database is outside Render persistent disk (/var/data): ${dbFile} — data will be lost on deploy/restart. Set DB_PATH=/var/data/rapiddl.db and attach the disk.`);
+    }
 
     // 2. Initialize scheduler
     logStep('STARTUP', 'Initializing scheduler...');
@@ -281,8 +285,8 @@ async function startup() {
 // ─── Graceful Shutdown ────────────────────────
 function shutdown(signal) {
   logStep('SHUTDOWN', `${signal} received, shutting down...`);
-  closeDb();
-  logStep('SHUTDOWN', '✓ Database closed');
+  closeDb(); // checkpoints WAL before closing
+  logStep('SHUTDOWN', '✓ Database closed (WAL checkpointed)');
   process.exit(0);
 }
 

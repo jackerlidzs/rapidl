@@ -6,8 +6,7 @@
 
 const winston = require('winston');
 const path = require('path');
-
-const LOG_DIR = process.env.LOG_DIR || './logs';
+const { LOG_DIR } = require('../shared/paths');
 
 const logger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',

@@ -2428,10 +2428,19 @@ async function loadHistory() {
   } catch {}
 }
 
-function clearHistory() {
-  document.getElementById('historyContainer').innerHTML = '';
-  document.getElementById('histCount').textContent = '0';
-  toast('info', 'History cleared');
+async function clearHistory() {
+  if (!confirm('Clear all link history? This cannot be undone.')) return;
+  try {
+    const data = await api('DELETE', '/api/links/history');
+    if (!data || !data.success) {
+      toast('error', (data && data.error) || 'Failed to clear history');
+      return;
+    }
+    toast('success', `Cleared ${data.deleted ?? 0} entries`);
+    await loadHistory();
+  } catch (err) {
+    toast('error', 'Failed to clear history: ' + err.message);
+  }
 }
 
 // ══════════════════════════════════════

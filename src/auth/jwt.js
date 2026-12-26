@@ -10,6 +10,9 @@
 
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { resolveJwtSecretFile } = require('../shared/paths');
 
 // ─── JWT Secret validation ─────────────────────────────
 const UNSAFE_SECRETS = [
@@ -21,13 +24,55 @@ const UNSAFE_SECRETS = [
 let JWT_SECRET = process.env.JWT_SECRET;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+/**
+ * Development only: reuse one generated secret across restarts so refresh
+ * tokens (and therefore login sessions) survive `npm start` restarts.
+ */
+function loadOrCreateDevSecret() {
+  const secretFile = resolveJwtSecretFile();
+  const readSaved = () => {
+    try {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      return saved.length >= 32 ? saved : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const existing = readSaved();
+  if (existing) return { secret: existing, file: secretFile, persisted: true };
+
+  try {
+    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
+    const fresh = crypto.randomBytes(64).toString('hex');
+    fs.writeFileSync(secretFile, fresh + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    return { secret: fresh, file: secretFile, persisted: true };
+  } catch {
+    // Another process may have created it first, or the existing file is invalid
+    const raced = readSaved();
+    if (raced) return { secret: raced, file: secretFile, persisted: true };
+    try {
+      const fresh = crypto.randomBytes(64).toString('hex');
+      fs.writeFileSync(secretFile, fresh + '\n', { encoding: 'utf8', mode: 0o600 });
+      return { secret: fresh, file: secretFile, persisted: true };
+    } catch {
+      return { secret: crypto.randomBytes(64).toString('hex'), file: secretFile, persisted: false };
+    }
+  }
+}
+
 if (!JWT_SECRET) {
   if (IS_PROD) {
     throw new Error('FATAL: JWT_SECRET environment variable is required in production');
   }
-  // Dev: auto-generate a random secret (changes each restart — tokens won't persist)
-  JWT_SECRET = crypto.randomBytes(64).toString('hex');
-  console.warn('\n  WARNING: JWT_SECRET not set, using auto-generated secret (tokens will not survive restarts)\n');
+  // Dev: persist an auto-generated secret so tokens survive restarts
+  const devSecret = loadOrCreateDevSecret();
+  JWT_SECRET = devSecret.secret;
+  if (devSecret.persisted) {
+    console.warn(`\n  WARNING: JWT_SECRET not set, using saved development secret (${devSecret.file}) — sessions survive restarts. Set JWT_SECRET in .env for production.\n`);
+  } else {
+    console.warn('\n  WARNING: JWT_SECRET not set and the development secret file could not be written — tokens will not survive restarts\n');
+  }
 } else if (UNSAFE_SECRETS.includes(JWT_SECRET.toLowerCase().trim())) {
   if (IS_PROD) {
     throw new Error(`FATAL: JWT_SECRET is a known weak/placeholder value ("${JWT_SECRET}"). Generate a secure random secret for production: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`);

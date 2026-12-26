@@ -7,6 +7,8 @@
  */
 
 const fs = require('fs');
+const path = require('path');
+const { COOKIE_DIR } = require('../../shared/paths');
 const { getDb } = require('../../db/database');
 const { logStep, logger } = require('../../utils/logger');
 const { validateCurlBinary } = require('../../shared/curlBinary');
@@ -90,7 +92,7 @@ async function checkMblServices(accountOrUsername) {
   const { curlImpersonate } = require('../../shared/helpers');
   const username = typeof accountOrUsername === 'string' ? accountOrUsername : accountOrUsername.username;
   const passwordCandidates = getLoginPasswordCandidates(accountOrUsername);
-  const cookieFile = `./cookies/hc_mbl_${username}.txt`;
+  const cookieFile = path.join(COOKIE_DIR, `hc_mbl_${username}.txt`);
   let lastError = null;
   let memberHtml = '';
 

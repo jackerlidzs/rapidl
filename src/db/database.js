@@ -8,28 +8,43 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcrypt');
+const { resolveDbPath } = require('../shared/paths');
 
-const DB_PATH = process.env.DB_PATH || './data/rapiddl.db';
 const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
 
 let db = null;
+
+/**
+ * The resolved absolute path of the SQLite database currently in use.
+ * @returns {string}
+ */
+function getDbPath() {
+  return resolveDbPath();
+}
 
 /**
  * Initialize the database: create file, run schema, seed admin.
  * @returns {import('better-sqlite3').Database}
  */
 function initDatabase() {
+  const dbPath = resolveDbPath();
+
   // Ensure data directory exists
-  const dataDir = path.dirname(path.resolve(DB_PATH));
+  const dataDir = path.dirname(dbPath);
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
   // Open database (creates file if not exists)
-  db = new Database(path.resolve(DB_PATH));
+  db = new Database(dbPath);
 
-  // Performance: WAL mode for concurrent reads
+  // Durability + concurrency settings.
+  // WAL keeps every committed change on disk immediately; FULL sync makes
+  // commits survive crashes/power loss. busy_timeout avoids SQLITE_BUSY when
+  // a second process (e.g. admin backup) touches the file.
   db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = FULL');
+  db.pragma('busy_timeout = 5000');
   db.pragma('foreign_keys = ON');
 
   // Run schema.sql
@@ -187,13 +202,38 @@ function getDb() {
 }
 
 /**
- * Close the database connection gracefully
+ * Flush the SQLite WAL into the main database file.
+ * @param {'PASSIVE'|'FULL'|'RESTART'|'TRUNCATE'} [mode='PASSIVE']
+ * @returns {Array|Object|null}
+ */
+function checkpointDb(mode = 'PASSIVE') {
+  if (!db) return null;
+  const allowed = ['PASSIVE', 'FULL', 'RESTART', 'TRUNCATE'];
+  const safeMode = allowed.includes(String(mode).toUpperCase())
+    ? String(mode).toUpperCase()
+    : 'PASSIVE';
+  try {
+    return db.pragma(`wal_checkpoint(${safeMode})`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Close the database connection gracefully.
+ * Checkpoints the WAL first so the main .db file contains all committed data
+ * (important before container restarts / deploys).
  */
 function closeDb() {
   if (db) {
-    db.close();
+    try {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch { /* best effort — SQLite still recovers from WAL on next open */ }
+    try {
+      db.close();
+    } catch { /* already closed */ }
     db = null;
   }
 }
 
-module.exports = { initDatabase, getDb, closeDb };
+module.exports = { initDatabase, getDb, getDbPath, checkpointDb, closeDb };

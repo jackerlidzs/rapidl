@@ -9,8 +9,9 @@ const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path');
 const { logStep } = require('./logger');
+const { DOWNLOAD_DIR } = require('../shared/paths');
 
-const DOWNLOADS_DIR = path.resolve(process.env.DOWNLOAD_DIR || './downloads');
+const DOWNLOADS_DIR = DOWNLOAD_DIR;
 const DOWNLOAD_TTL_HOURS = parseInt(process.env.DOWNLOAD_TTL_HOURS || '24', 10);
 const MAX_STORAGE_BYTES = parseFloat(process.env.DOWNLOAD_MAX_STORAGE_GB || '10') * 1024 * 1024 * 1024;
 
@@ -215,6 +216,10 @@ function initScheduler(db) {
       if (total > 0) {
         logStep('CRON', `✓ Memory cleanup: ${cleaned.downloadMap} links, ${cleaned.fileSizeCache} cache, ${cleaned.pendingClaims} claims, ${cleaned.activeDownloads} stale DLs removed`);
       }
+
+      // Keep the WAL small and the main .db file up to date without blocking
+      const { checkpointDb } = require('../db/database');
+      checkpointDb('PASSIVE');
     } catch (err) {
       logStep('CRON', `✗ Memory cleanup error: ${err.message}`);
     }

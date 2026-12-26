@@ -28,10 +28,9 @@ const path = require('path');
 const router = express.Router();
 
 const { authRequired, adminOnly, invalidateBlacklistCache } = require('../auth/middleware');
-const { getDb } = require('../db/database');
+const { getDb, getDbPath, checkpointDb } = require('../db/database');
 const { logStep } = require('../utils/logger');
-
-const LOG_DIR = process.env.LOG_DIR || './logs';
+const { LOG_DIR } = require('../shared/paths');
 
 // All admin routes require auth + admin role
 router.use(authRequired, adminOnly);
@@ -1093,16 +1092,13 @@ router.get('/system/info', (req, res) => {
 // GET /api/admin/backup — Download SQLite database backup
 // ================================================================
 router.get('/backup', (req, res) => {
-  const dbPath = path.resolve(process.env.DB_PATH || './data/rapiddl.db');
+  const dbPath = getDbPath();
   if (!fs.existsSync(dbPath)) {
     return res.status(404).json({ error: 'Database file not found' });
   }
 
   // Create a WAL checkpoint to ensure all data is flushed to the main file
-  try {
-    const db = getDb();
-    db.pragma('wal_checkpoint(TRUNCATE)');
-  } catch {}
+  checkpointDb('TRUNCATE');
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = `rapiddl-backup-${timestamp}.db`;
