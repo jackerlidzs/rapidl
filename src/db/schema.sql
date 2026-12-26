@@ -68,6 +68,23 @@ CREATE TABLE IF NOT EXISTS download_history (
   FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
+-- ─── Cloud Files ────────────────────────────
+-- Completed cloud downloads. Persisted so users can list, stream, rename and
+-- delete saved files after the in-memory session is gone (5 min) or the server
+-- restarts. `stored_name` is the actual file name in DOWNLOAD_DIR; `filename`
+-- is the user-facing name and can be changed without touching the disk file.
+CREATE TABLE IF NOT EXISTS cloud_files (
+  id          TEXT PRIMARY KEY,              -- cloud session UUID
+  user_id     INTEGER NOT NULL,
+  filename    TEXT NOT NULL,                 -- display / download name
+  stored_name TEXT NOT NULL,                 -- actual file name in DOWNLOAD_DIR
+  file_size   INTEGER DEFAULT 0,
+  source_url  TEXT,
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 -- ─── Provider Accounts ──────────────────────
 -- SQLite table thay vì JSON file. Consistent, query dễ.
 CREATE TABLE IF NOT EXISTS provider_accounts (
@@ -198,6 +215,7 @@ CREATE INDEX IF NOT EXISTS idx_quota_lookup ON daily_quota(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_refresh_token ON refresh_tokens(token);
 CREATE INDEX IF NOT EXISTS idx_provider_active ON provider_accounts(is_active, premium);
 CREATE INDEX IF NOT EXISTS idx_apikey_key ON api_keys(key);
+CREATE INDEX IF NOT EXISTS idx_cloud_files_user ON cloud_files(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_payment_order ON payment_orders(order_code);
 CREATE INDEX IF NOT EXISTS idx_payment_user ON payment_orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_credit_tx_user ON credit_transactions(user_id);

@@ -456,6 +456,9 @@ function cleanupOldDownloads() {
       }
     }
 
+    // ─── Keep cloud_files table in sync with files removed from disk ───
+    syncCloudFileRows();
+
     // ─── Log results ───
     const finalUsage = getDiskUsage();
     if (deletedCount > 0) {
@@ -465,6 +468,32 @@ function cleanupOldDownloads() {
     }
   } catch (err) {
     logStep('CRON', `✗ Download cleanup error: ${err.message}`);
+  }
+}
+
+/**
+ * Delete cloud_files rows whose physical file no longer exists on disk.
+ * Keeps the saved-files list accurate after cleanup/emergency deletion.
+ */
+function syncCloudFileRows() {
+  try {
+    const { getDb } = require('../db/database');
+    const db = getDb();
+    const rows = db.prepare('SELECT id, stored_name FROM cloud_files').all();
+    const del = db.prepare('DELETE FROM cloud_files WHERE id = ?');
+    let removed = 0;
+    for (const row of rows) {
+      const storedName = row.stored_name ? path.basename(row.stored_name) : '';
+      const filePath = storedName ? path.join(DOWNLOADS_DIR, storedName) : '';
+      if (!filePath || !fs.existsSync(filePath)) {
+        try { del.run(row.id); removed++; } catch { /* ignore */ }
+      }
+    }
+    if (removed > 0) {
+      logStep('CRON', `✓ Cloud file records pruned: ${removed}`);
+    }
+  } catch {
+    // Database may not be initialized (e.g. isolated cleanup tests) — ignore
   }
 }
 

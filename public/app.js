@@ -370,6 +370,14 @@ function applyLoggedInUI() {
   document.getElementById('historyCard').style.display = '';
   loadHistory();
 
+  // Cloud files section (VIP / PRO / Admin)
+  if (canUseCloud()) {
+    document.getElementById('cloudFilesCard').style.display = '';
+    loadCloudFiles();
+  } else {
+    document.getElementById('cloudFilesCard').style.display = 'none';
+  }
+
   // Quota bar for limited users only (guest/free)
   if (['free'].includes(currentUser.role)) {
     updateQuota();
@@ -405,6 +413,11 @@ function doLogout(e) {
   document.getElementById('premPill').style.display = 'none';
   document.getElementById('inspectBtn').style.display = 'none';
   document.getElementById('historyCard').style.display = 'none';
+  const cloudCard = document.getElementById('cloudFilesCard');
+  if (cloudCard) cloudCard.style.display = 'none';
+  const cloudContainer = document.getElementById('cloudFilesContainer');
+  if (cloudContainer) cloudContainer.innerHTML = '';
+  _cloudFiles = [];
   document.getElementById('resultsSection').style.display = 'none';
   document.getElementById('quotaBar').style.display = 'none';
   document.getElementById('pwBanner').style.display = 'none';
@@ -651,12 +664,28 @@ let _lastResults = [];
 // MEDIA HELPERS (video player)
 // ══════════════════════════════════════
 const PLAYABLE_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'ogv'];
+const PLAYABLE_AUDIO_EXTENSIONS = ['mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg'];
+const CLOUD_PLAYABLE_EXTENSIONS = {
+  mp4: 'video', m4v: 'video', webm: 'video', mov: 'video', ogv: 'video', mkv: 'video',
+  mp3: 'audio', m4a: 'audio', wav: 'audio', flac: 'audio', aac: 'audio', ogg: 'audio',
+};
 
 function isVideoFile(name) {
   if (!name) return false;
   const clean = String(name).split(/[?#]/)[0];
   const m = /\.([a-z0-9]+)$/i.exec(clean);
   return !!m && PLAYABLE_VIDEO_EXTENSIONS.includes(m[1].toLowerCase());
+}
+
+/**
+ * Media kind for files saved on our server (video/audio) or null.
+ * Mirrors the server whitelist in src/shared/mediaStream.js.
+ */
+function getPlayableMediaKind(name) {
+  if (!name) return null;
+  const clean = String(name).split(/[?#]/)[0];
+  const m = /\.([a-z0-9]+)$/i.exec(clean);
+  return m ? (CLOUD_PLAYABLE_EXTENSIONS[m[1].toLowerCase()] || null) : null;
 }
 
 /**
@@ -681,6 +710,29 @@ function buildStreamUrl(r) {
 }
 
 /**
+ * Button label with a compact variant for narrow screens.
+ */
+function btnLabel(full, short) {
+  return `<span class="lbl-full">${full}</span><span class="lbl-short">${short || full}</span>`;
+}
+
+/**
+ * Cloud download source for a link result.
+ * Admins receive the direct origin URL; VIP/PRO only have their signed proxy
+ * URL, so we pass its download token and let the server resolve the origin.
+ */
+function getCloudSource(r) {
+  if (r.directUrl) return { url: r.directUrl };
+  if (r.proxyUrl) {
+    try {
+      const token = new URL(r.proxyUrl, location.origin).searchParams.get('token');
+      if (token) return { sourceToken: token };
+    } catch {}
+  }
+  return null;
+}
+
+/**
  * "Watch Video" button for .mp4/etc results.
  */
 function getWatchButtonHtml(r, idx) {
@@ -688,7 +740,7 @@ function getWatchButtonHtml(r, idx) {
   if (!buildStreamUrl(r)) return '';
   return `<button class="act-btn act-btn-play" data-action="play" data-idx="${idx}" title="Play video in browser">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
-    Watch Video</button>`;
+    ${btnLabel('Watch Video', 'Watch')}</button>`;
 }
 
 function renderResults(results, waitTime) {
@@ -734,7 +786,7 @@ function renderResults(results, waitTime) {
       if (isAdmin && r.directUrl) {
         actionsHtml += `<button class="act-btn" onclick="copyText('${escAttr(r.directUrl)}')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          Direct Link</button>`;
+          ${btnLabel('Direct Link', 'Direct')}</button>`;
       }
 
       if (hasProxyUrl) {
@@ -744,20 +796,19 @@ function renderResults(results, waitTime) {
         // Copy Link button
         actionsHtml += `<button class="act-btn" onclick="copyText('${escAttr(r.proxyUrl)}')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-          Copy Link</button>`;
+          ${btnLabel('Copy Link', 'Copy')}</button>`;
         // Download button
         actionsHtml += `<a class="act-btn act-btn-primary" href="${escHtml(r.proxyUrl)}" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download</a>`;
+          ${btnLabel('Download', 'Download')}</a>`;
       }
       // If deferred (wait_time > 0), buttons will be injected AFTER countdown
 
-      // Save to Cloud (admin only)
-      if (canCloud && (r.directUrl || r.proxyUrl)) {
-        const cloudUrl = r.directUrl || '';
+      // Save to Cloud (VIP / PRO / Admin)
+      if (canCloud && getCloudSource(r)) {
         actionsHtml += `<button class="act-btn" data-action="cloud" data-idx="${idx}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg>
-          Save to Cloud</button>`;
+          ${btnLabel('Save to Cloud', 'Cloud')}</button>`;
       }
 
       container.innerHTML += `
@@ -925,10 +976,15 @@ function renderResults(results, waitTime) {
             btns += getWatchButtonHtml(r, idx);
             btns += `<button class="act-btn" onclick="copyText('${escAttr(proxyUrl)}')">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              Copy Link</button>`;
+              ${btnLabel('Copy Link', 'Copy')}</button>`;
             btns += `<a class="act-btn act-btn-primary" href="${escHtml(proxyUrl)}" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              Download</a>`;
+              ${btnLabel('Download', 'Download')}</a>`;
+            if (canCloud && getCloudSource(r)) {
+              btns += `<button class="act-btn" data-action="cloud" data-idx="${idx}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg>
+                ${btnLabel('Save to Cloud', 'Cloud')}</button>`;
+            }
             actionsEl.innerHTML = btns;
           } else {
             // Claim failed — show error with option to regenerate
@@ -1031,7 +1087,9 @@ document.addEventListener('click', (e) => {
   const idx = parseInt(btn.dataset.idx, 10);
   const r = _lastResults[idx];
   if (!r) return;
-  startCloudDownload(r.directUrl, r.filename, r.fileSizeBytes || 0, btn.closest('.result-item'), idx);
+  const source = getCloudSource(r);
+  if (!source) { toast('error', 'Cloud download is not available for this link'); return; }
+  startCloudDownload(source, r.filename, r.fileSizeBytes || 0, btn.closest('.result-item'), idx);
 });
 
 // ══════════════════════════════════════
@@ -2137,9 +2195,9 @@ function formatTime(seconds) {
   return `${h}h ${m}m`;
 }
 
-async function startCloudDownload(directUrl, filename, totalSizeHint, cardEl, idx) {
+async function startCloudDownload(source, filename, totalSizeHint, cardEl, idx) {
   try {
-    const data = await api('POST', '/api/cloud/start', { url: directUrl, filename, totalSize: totalSizeHint || 0 });
+    const data = await api('POST', '/api/cloud/start', { ...source, filename, totalSize: totalSizeHint || 0 });
     if (data.error) { toast('error', data.error); return; }
 
     const sessionId = data.id;
@@ -2147,6 +2205,7 @@ async function startCloudDownload(directUrl, filename, totalSizeHint, cardEl, id
 
     // Transform card into downloading state
     cardEl._filename = data.filename;
+    cardEl._fileToken = data.fileToken || null;
     renderCloudCard(cardEl, { sessionId, filename: data.filename, totalSize: serverTotalSize, status: data.status, queuePosition: data.queuePosition || 0 });
 
     // Subscribe to SSE progress (pass token as query param since EventSource can't send headers)
@@ -2161,7 +2220,9 @@ async function startCloudDownload(directUrl, filename, totalSizeHint, cardEl, id
         updateCloudCard(cardEl, msg);
       } else if (msg.type === 'complete') {
         evtSource.close();
+        cardEl._fileToken = msg.fileToken || cardEl._fileToken;
         renderCloudComplete(cardEl, msg);
+        loadCloudFiles();
         toast('success', `✅ Saved: ${msg.filename} (${formatBytes(msg.bytes)})`);
       } else if (msg.type === 'error') {
         evtSource.close();
@@ -2242,23 +2303,27 @@ function renderCloudComplete(card, data) {
 
   const sessionId = card._sessionId;
   const filename = (data && data.filename) || card._filename || '';
-  const downloadUrl = `${location.origin}/api/cloud/${sessionId}/file?token=${encodeURIComponent(accessToken)}`;
+  const fileToken = (data && data.fileToken) || card._fileToken || null;
+  const downloadUrl = cloudFileBaseUrl(sessionId, fileToken);
+  const mediaKind = getPlayableMediaKind(filename);
   const statsRow = card.querySelector('.dl-stats');
   if (statsRow) {
-    const watchBtn = isVideoFile(filename)
-      ? `<button class="act-btn act-btn-play" title="Play video in browser"
+    const playLabel = mediaKind === 'audio' ? 'Listen from Server' : 'Watch from Server';
+    const playShort = mediaKind === 'audio' ? 'Listen' : 'Watch';
+    const watchBtn = mediaKind
+      ? `<button class="act-btn act-btn-play" title="${mediaKind === 'audio' ? 'Play audio from server' : 'Play video from server'}"
           onclick="openVideoModal('${escAttr(downloadUrl + '&inline=1')}', '${escAttr(filename)}', '${escAttr(downloadUrl)}')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
-          Watch Video</button>`
+          ${btnLabel(playLabel, playShort)}</button>`
       : '';
     statsRow.innerHTML = `
-      <div style="display:flex;gap:8px;align-items:center;flex:1;flex-wrap:wrap">
+      <div class="cloud-actions">
+        ${watchBtn}
         <a class="act-btn act-btn-primary" href="${escAttr(downloadUrl)}" target="_blank" rel="noopener" style="text-decoration:none">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download from Server
+          ${btnLabel('Download from Server', 'Download')}
         </a>
-        ${watchBtn}
-        <button class="act-btn" onclick="copyText('${escAttr(downloadUrl)}')">Copy Link</button>
+        <button class="act-btn" onclick="copyText('${escAttr(downloadUrl)}')">${btnLabel('Copy Link', 'Copy')}</button>
       </div>`;
   }
 }
@@ -2401,6 +2466,189 @@ function escAttr(str) {
 }
 
 // ══════════════════════════════════════
+// CLOUD FILES (persisted on server)
+// ══════════════════════════════════════
+let _cloudFiles = [];
+const CLOUD_ROLES = ['admin', 'vip', 'pro'];
+
+function canUseCloud() {
+  return !!currentUser && CLOUD_ROLES.includes(currentUser.role);
+}
+
+/**
+ * Build the base URL for a saved cloud file.
+ * Uses the long-lived signed file token when available; falls back to the
+ * current access token for older responses.
+ */
+function cloudFileBaseUrl(id, fileToken) {
+  const safeId = encodeURIComponent(id);
+  if (fileToken) {
+    return `${location.origin}/api/cloud/${safeId}/file?ftoken=${encodeURIComponent(fileToken)}`;
+  }
+  return `${location.origin}/api/cloud/${safeId}/file?token=${encodeURIComponent(accessToken || '')}`;
+}
+
+function findCloudFile(id) {
+  return _cloudFiles.find(f => f.id === id) || null;
+}
+
+function renderCloudFileRow(f) {
+  const mediaKind = f.mediaKind || getPlayableMediaKind(f.filename);
+  const downloadUrl = cloudFileBaseUrl(f.id, f.fileToken);
+  const playLabel = mediaKind === 'audio' ? 'Listen' : 'Watch';
+  const typeBadge = mediaKind
+    ? `<span class="badge badge-ok">${mediaKind === 'audio' ? 'Audio' : 'Video'}</span>`
+    : '';
+  const created = f.createdAt ? new Date(f.createdAt).toLocaleString() : '';
+
+  return `<div class="cf-item" id="cf-${escHtml(f.id)}">
+    <div class="cf-info">
+      <div class="cf-name" id="cf-name-${escHtml(f.id)}">${escHtml(f.filename)}</div>
+      <div class="cf-meta">
+        <span>${escHtml(f.formattedSize || formatBytes(f.fileSize || 0))}</span>
+        ${created ? `<span>·</span><span>${escHtml(created)}</span>` : ''}
+        ${f.username ? `<span>·</span><span>${escHtml(f.username)}</span>` : ''}
+        ${typeBadge}
+      </div>
+    </div>
+    <div class="cf-actions">
+      ${mediaKind ? `<button class="act-btn act-btn-play" onclick="playCloudFile('${escAttr(f.id)}')" title="${mediaKind === 'audio' ? 'Listen from server' : 'Watch from server'}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
+        ${btnLabel(playLabel, playLabel)}</button>` : ''}
+      <a class="act-btn act-btn-primary" href="${escAttr(downloadUrl)}" target="_blank" rel="noopener" style="text-decoration:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        ${btnLabel('Download', 'Download')}</a>
+      <button class="act-btn" onclick="editCloudFile('${escAttr(f.id)}')" title="Rename file">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        ${btnLabel('Rename', 'Rename')}</button>
+      <button class="act-btn act-btn-danger" onclick="deleteCloudFile('${escAttr(f.id)}')" title="Delete file from server">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+        ${btnLabel('Delete', 'Delete')}</button>
+    </div>
+  </div>`;
+}
+
+function renderCloudFiles() {
+  const container = document.getElementById('cloudFilesContainer');
+  const countEl = document.getElementById('cloudFileCount');
+  if (!container) return;
+  if (countEl) countEl.textContent = String(_cloudFiles.length);
+
+  if (_cloudFiles.length === 0) {
+    container.innerHTML = `<div class="empty-state">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+      <p>No cloud files yet</p>
+      <small>Saved downloads will appear here — playable straight from the server</small>
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = _cloudFiles.map(renderCloudFileRow).join('');
+}
+
+async function loadCloudFiles() {
+  const card = document.getElementById('cloudFilesCard');
+  if (!card) return;
+  if (!canUseCloud()) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = '';
+
+  const container = document.getElementById('cloudFilesContainer');
+  if (container && !container.innerHTML) {
+    container.innerHTML = '<div class="skeleton" style="height:42px;margin:8px 0"></div><div class="skeleton" style="height:42px;margin:8px 0"></div>';
+  }
+
+  try {
+    const data = await api('GET', '/api/cloud/files');
+    if (!data || data.error) {
+      if (container) container.innerHTML = `<div class="empty-state"><p>${escHtml((data && data.error) || 'Failed to load cloud files')}</p></div>`;
+      return;
+    }
+    _cloudFiles = data.files || [];
+    renderCloudFiles();
+  } catch (err) {
+    if (container) container.innerHTML = `<div class="empty-state"><p>Failed to load cloud files</p><small>${escHtml(err.message || '')}</small></div>`;
+  }
+}
+
+function playCloudFile(id) {
+  const f = findCloudFile(id);
+  if (!f) return;
+  const mediaKind = f.mediaKind || getPlayableMediaKind(f.filename);
+  if (!mediaKind) { toast('error', 'This file type cannot be played in the browser'); return; }
+  const base = cloudFileBaseUrl(f.id, f.fileToken);
+  openVideoModal(base + '&inline=1', f.filename, base);
+}
+
+function editCloudFile(id) {
+  const f = findCloudFile(id);
+  if (!f) return;
+  const nameEl = document.getElementById(`cf-name-${id}`);
+  if (!nameEl) return;
+  nameEl.innerHTML = `<div class="cf-edit-row">
+    <input class="cf-rename-input" id="cf-input-${escAttr(id)}" value="${escAttr(f.filename)}" maxlength="200"
+      placeholder="New filename"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();saveCloudFileRename('${escAttr(id)}')}else if(event.key==='Escape'){event.preventDefault();cancelCloudFileRename()}">
+    <button class="act-btn act-btn-primary" onclick="saveCloudFileRename('${escAttr(id)}')">Save</button>
+    <button class="act-btn" onclick="cancelCloudFileRename()">Cancel</button>
+  </div>`;
+  const input = document.getElementById(`cf-input-${id}`);
+  if (input) {
+    input.focus();
+    const dot = input.value.lastIndexOf('.');
+    try { input.setSelectionRange(0, dot > 0 ? dot : input.value.length); } catch {}
+  }
+}
+
+function cancelCloudFileRename() {
+  renderCloudFiles();
+}
+
+async function saveCloudFileRename(id) {
+  const input = document.getElementById(`cf-input-${id}`);
+  if (!input) return;
+  const newName = input.value.trim();
+  if (!newName) { toast('error', 'Filename is required'); input.focus(); return; }
+  if (/[\\/]/.test(newName)) { toast('error', 'Filename must not contain / or \\'); input.focus(); return; }
+
+  try {
+    const data = await api('PATCH', `/api/cloud/files/${encodeURIComponent(id)}`, { filename: newName });
+    if (data.error) { toast('error', data.error); return; }
+    toast('success', `Renamed to ${data.file?.filename || newName}`);
+    await loadCloudFiles();
+    document.querySelectorAll('.result-item').forEach(card => {
+      if (card._sessionId === id) {
+        card._filename = data.file?.filename || newName;
+        const nameEl = card.querySelector('.r-fname');
+        if (nameEl) nameEl.textContent = data.file?.filename || newName;
+      }
+    });
+  } catch (err) {
+    toast('error', 'Rename failed: ' + err.message);
+  }
+}
+
+async function deleteCloudFile(id) {
+  const f = findCloudFile(id);
+  if (!f) return;
+  if (!confirm(`Delete "${f.filename}" from server? This cannot be undone.`)) return;
+
+  try {
+    const data = await api('DELETE', `/api/cloud/files/${encodeURIComponent(id)}`);
+    if (data.error) { toast('error', data.error); return; }
+    toast('success', `Deleted: ${f.filename}`);
+    document.querySelectorAll('.result-item').forEach(card => {
+      if (card._sessionId === id) card.remove();
+    });
+    await loadCloudFiles();
+  } catch (err) {
+    toast('error', 'Delete failed: ' + err.message);
+  }
+}
+
+// ══════════════════════════════════════
 // RECONNECT ACTIVE CLOUD DOWNLOADS
 // ══════════════════════════════════════
 async function reconnectActiveDownloads() {
@@ -2418,6 +2666,7 @@ async function reconnectActiveDownloads() {
       const div = document.createElement('div');
       div.className = 'result-item downloading';
       container.appendChild(div);
+      div._filename = s.filename;
 
       renderCloudCard(div, {
         sessionId: s.id,
@@ -2438,7 +2687,9 @@ async function reconnectActiveDownloads() {
           updateCloudCard(div, msg);
         } else if (msg.type === 'complete') {
           evtSource.close();
+          div._fileToken = msg.fileToken || div._fileToken;
           renderCloudComplete(div, msg);
+          loadCloudFiles();
           toast('success', `✅ Saved: ${msg.filename} (${formatBytes(msg.bytes)})`);
         } else if (msg.type === 'error') {
           evtSource.close();

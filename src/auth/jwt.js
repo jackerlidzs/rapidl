@@ -37,6 +37,7 @@ if (!JWT_SECRET) {
 
 const ACCESS_EXPIRES = process.env.JWT_ACCESS_EXPIRES || '15m';
 const REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES || '7d';
+const CLOUD_FILE_EXPIRES = process.env.JWT_CLOUD_FILE_EXPIRES || '12h';
 
 /**
  * Sign an access token (short-lived)
@@ -120,4 +121,34 @@ function verifyDownloadToken(token) {
   return decoded;
 }
 
-module.exports = { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken, signDownloadToken, verifyDownloadToken };
+/**
+ * Sign a dedicated token for streaming/downloading a saved cloud file.
+ * Unlike the 15m access token, this stays valid long enough for a full
+ * playback session (seek / Range requests).
+ *
+ * @param {{ id: number, fileId: string }} payload
+ * @returns {string} JWT cloud-file token
+ */
+function signCloudFileToken(payload) {
+  return jwt.sign(
+    { id: payload.id, fileId: payload.fileId, purpose: 'cloud' },
+    JWT_SECRET,
+    { expiresIn: CLOUD_FILE_EXPIRES }
+  );
+}
+
+/**
+ * Verify a cloud-file token.
+ * @param {string} token
+ * @returns {{ id: number, fileId: string, purpose: string }}
+ * @throws {jwt.JsonWebTokenError|jwt.TokenExpiredError}
+ */
+function verifyCloudFileToken(token) {
+  const decoded = jwt.verify(token, JWT_SECRET);
+  if (decoded.purpose !== 'cloud') {
+    throw new Error('Invalid token purpose');
+  }
+  return decoded;
+}
+
+module.exports = { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken, signDownloadToken, verifyDownloadToken, signCloudFileToken, verifyCloudFileToken };

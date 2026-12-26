@@ -6,10 +6,15 @@
  *   GET /dl/:filename          [authRequired + adminOnly]
  *
  * Cloud download:
- *   POST   /api/cloud/start          [authRequired + adminOnly]
+ *   POST   /api/cloud/start          [authRequired + proxyAccessOnly]
+ *          Body: { url (admin), sourceToken (VIP/PRO/Admin), filename, totalSize }
  *   GET    /api/cloud/:id/progress   [authRequired]
- *   POST   /api/cloud/:id/control    [authRequired + adminOnly]
- *   GET    /api/cloud/list           [authRequired + adminOnly]
+ *   POST   /api/cloud/:id/control    [authRequired + proxyAccessOnly]
+ *   GET    /api/cloud/list           [authRequired + proxyAccessOnly]
+ *   GET    /api/cloud/files          [authRequired + proxyAccessOnly]
+ *   PATCH  /api/cloud/files/:id      [authRequired + proxyAccessOnly]
+ *   DELETE /api/cloud/files/:id      [authRequired + proxyAccessOnly]
+ *   GET    /api/cloud/:id/file       [cloudFileAuth + proxyAccessOnly]
  */
 
 const express = require('express');
@@ -23,7 +28,7 @@ const proxyRouter = express.Router();
 const cloudRouter = express.Router();
 
 const { authRequired, authOptional, adminOnly } = require('../auth/middleware');
-const { verifyDownloadToken } = require('../auth/jwt');
+const { verifyDownloadToken, signCloudFileToken, verifyCloudFileToken } = require('../auth/jwt');
 const { getDb } = require('../db/database');
 const { logStep, logger } = require('../utils/logger');
 const state = require('../shared/state');
@@ -210,6 +215,155 @@ const CONCURRENT_LIMITS = {
 // ─── Max concurrent inline media streams per user (Range requests are short-lived,
 //     so allow a few at once: a player may open a new one on each seek) ────
 const STREAM_CONCURRENCY_LIMIT = 4;
+
+// ================================================================
+// Cloud file persistence helpers
+// ================================================================
+const FORBIDDEN_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/g;
+
+/**
+ * Turn an arbitrary user-supplied name into a safe, flat file name.
+ * Returns '' when nothing usable is left.
+ * @param {string} name
+ * @returns {string}
+ */
+function sanitizeCloudFilename(name) {
+  if (typeof name !== 'string') return '';
+  const base = path.basename(name.replace(/\\/g, '/'));
+  return base
+    .replace(FORBIDDEN_FILENAME_CHARS, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 200);
+}
+
+/**
+ * True when a disk name is already used by a file on disk, an active
+ * session, or a saved cloud_files row.
+ * @param {string} storedName
+ * @returns {boolean}
+ */
+function isStoredNameTaken(storedName) {
+  if (fs.existsSync(path.join(DOWNLOADS_DIR, storedName))) return true;
+  for (const [, sess] of state.cloudSessions) {
+    if (sess.storedName === storedName || path.basename(sess.filePath || '') === storedName) return true;
+  }
+  try {
+    const db = getDb();
+    const row = db.prepare('SELECT 1 FROM cloud_files WHERE stored_name = ? LIMIT 1').get(storedName);
+    if (row) return true;
+  } catch { /* table may not exist yet in isolated tests */ }
+  return false;
+}
+
+/**
+ * Pick a unique on-disk name ("file.mp4", "file (1).mp4", ...).
+ * @param {string} displayName
+ * @returns {string}
+ */
+function pickUniqueStoredName(displayName) {
+  if (!isStoredNameTaken(displayName)) return displayName;
+  const ext = path.extname(displayName);
+  const base = ext ? displayName.slice(0, -ext.length) : displayName;
+  for (let i = 1; i < 100000; i++) {
+    const candidate = `${base} (${i})${ext}`;
+    if (!isStoredNameTaken(candidate)) return candidate;
+  }
+  return `${base} (${Date.now()})${ext}`;
+}
+
+/**
+ * Persist a completed cloud download into the cloud_files table.
+ * @param {Object} session
+ */
+function recordCloudFile(session) {
+  try {
+    const db = getDb();
+    const storedName = session.storedName || path.basename(session.filePath || session.filename);
+    db.prepare(`
+      INSERT INTO cloud_files (id, user_id, filename, stored_name, file_size, source_url, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      ON CONFLICT(id) DO UPDATE SET
+        filename = excluded.filename,
+        stored_name = excluded.stored_name,
+        file_size = excluded.file_size,
+        source_url = excluded.source_url,
+        updated_at = datetime('now')
+    `).run(
+      session.id,
+      session.userId,
+      session.filename,
+      storedName,
+      session.downloadedSize || 0,
+      session.url || null
+    );
+  } catch (err) {
+    logger.error(`Failed to record cloud file ${session.id}: ${err.message}`);
+  }
+}
+
+/**
+ * Convert a SQLite datetime string to ISO-8601 (UTC).
+ * @param {string|null} value
+ * @returns {string|null}
+ */
+function sqliteToIso(value) {
+  if (!value) return null;
+  const s = String(value);
+  if (s.includes('T')) {
+    return /[Zz]|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s}Z`;
+  }
+  const d = new Date(`${s.replace(' ', 'T')}Z`);
+  return isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+/**
+ * Shape a cloud_files row for API responses (never exposes stored_name).
+ * @param {Object} row
+ * @returns {Object}
+ */
+function formatCloudFileRow(row) {
+  const media = getMediaType(row.filename);
+  return {
+    id: row.id,
+    filename: row.filename,
+    fileSize: row.file_size || 0,
+    formattedSize: formatBytesServer(row.file_size || 0),
+    createdAt: sqliteToIso(row.created_at),
+    updatedAt: sqliteToIso(row.updated_at),
+    mediaKind: media ? media.kind : null,
+    isMedia: !!media,
+    active: state.cloudSessions.has(row.id),
+    fileToken: signCloudFileToken({ id: row.user_id, fileId: row.id }),
+  };
+}
+
+/**
+ * Auth for GET /api/cloud/:id/file.
+ * Accepts either a dedicated `?ftoken=` cloud-file token (long-lived, used
+ * by the player / download links) or normal Bearer / ?token= / API-key auth.
+ */
+function cloudFileAuth(req, res, next) {
+  if (req.query.ftoken) {
+    try {
+      const decoded = verifyCloudFileToken(req.query.ftoken);
+      if (decoded.fileId !== req.params.id) {
+        return res.status(403).json({ error: 'Token does not match file' });
+      }
+      const db = getDb();
+      const user = db.prepare(
+        'SELECT id, username, email, role, status, daily_limit, force_pw_change FROM users WHERE id = ?'
+      ).get(decoded.id);
+      if (!user) return res.status(401).json({ error: 'User not found' });
+      if (user.status === 'banned') return res.status(403).json({ error: 'Account banned' });
+      req.user = user;
+      return next();
+    } catch {
+      return res.status(401).json({ error: 'File token expired or invalid' });
+    }
+  }
+  return authRequired(req, res, next);
+}
 
 // ================================================================
 // GET/HEAD /dl/stream/:filename  — Inline media stream (video/audio) with HTTP Range support
@@ -865,14 +1019,45 @@ proxyRouter.get('/:filename', async (req, res) => {
 // POST /api/cloud/start  — Start a cloud download to server disk
 // ================================================================
 cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
-  const { url, filename: requestedFilename, totalSize: providedSize } = req.body;
+  const {
+    url: requestedUrl,
+    filename: requestedFilename,
+    totalSize: providedSize,
+    sourceToken,
+  } = req.body || {};
 
-  if (!url || typeof url !== 'string') {
+  // Resolve the source URL.
+  // - Admin receives the direct Mobilism URL in link results and may pass it
+  //   directly.
+  // - Everyone else never receives directUrl; their proxy URL carries a signed
+  //   download token. We verify it and look up the origin URL server-side.
+  let url = req.user.role === 'admin' && typeof requestedUrl === 'string' ? requestedUrl : null;
+  let filename = requestedFilename;
+
+  if (sourceToken) {
+    try {
+      const decoded = verifyDownloadToken(sourceToken);
+      if (decoded.id !== req.user.id && req.user.role !== 'admin') {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      const mappedUrl = state.downloadMap.get(decoded.filename);
+      if (!mappedUrl) {
+        return res.status(410).json({ error: 'Download link expired — please generate the link again' });
+      }
+      url = mappedUrl;
+      if (!filename) filename = decoded.filename;
+    } catch {
+      return res.status(401).json({ error: 'Invalid or expired source token' });
+    }
+  } else if (req.user.role !== 'admin') {
+    return res.status(400).json({ error: 'sourceToken is required' });
+  }
+
+  if (!url) {
     return res.status(400).json({ error: 'url is required' });
   }
 
   // Determine filename
-  let filename = requestedFilename;
   if (!filename) {
     try {
       const urlObj = new URL(url);
@@ -882,8 +1067,8 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     }
   }
 
-  // Sanitize filename
-  filename = filename.replace(/[<>:"/\\|?*]/g, '_').substring(0, 200);
+  // Sanitize filename (flat, safe name used for display + as base for disk name)
+  filename = sanitizeCloudFilename(filename) || 'download';
 
   // Get file size via HEAD if not provided
   let totalSize = providedSize ? parseInt(providedSize) : null;
@@ -947,10 +1132,12 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     }
   }
 
-  // Create session
+  // Create session.
+  // `filename` is the user-facing name; `storedName` is a unique flat name on
+  // disk so two downloads with the same name never overwrite each other.
   const sessionId = crypto.randomUUID();
-  // Use filename directly (like original) — no sessionId prefix
-  const filePath = path.join(DOWNLOADS_DIR, filename);
+  const storedName = pickUniqueStoredName(filename);
+  const filePath = path.join(DOWNLOADS_DIR, storedName);
 
   const session = {
     id: sessionId,
@@ -958,6 +1145,7 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     userRole: req.user.role,
     url,
     filename,
+    storedName,
     filePath,
     totalSize: totalSize || 0,
     downloadedSize: 0,
@@ -968,8 +1156,6 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     lastUpdate: Date.now(),
     error: null,
   };
-
-  state.cloudSessions.set(sessionId, session);
 
   // Check disk space before starting
   const diskCheck = checkDiskSpace(totalSize || 0);
@@ -983,6 +1169,9 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     });
   }
 
+  state.cloudSessions.set(sessionId, session);
+  const fileToken = signCloudFileToken({ id: req.user.id, fileId: sessionId });
+
   // Check concurrent limit
   if (state.activeCloudDownloads >= state.MAX_CONCURRENT) {
     session.status = 'queued';
@@ -995,6 +1184,7 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
       status: 'queued',
       totalSize: totalSize || 0,
       queuePosition: state.downloadQueue.length,
+      fileToken,
     });
   }
 
@@ -1008,6 +1198,7 @@ cloudRouter.post('/start', authRequired, proxyAccessOnly, async (req, res) => {
     filename,
     status: 'downloading',
     totalSize: totalSize || 0,
+    fileToken,
   });
 });
 
@@ -1052,12 +1243,13 @@ function startCloudDownload(session) {
     state.activeCloudDownloads = Math.max(0, state.activeCloudDownloads - 1);
     session.process = null;
 
-    if (code === 0) {
+    if (code === 0 && session.status !== 'cancelled' && session.status !== 'paused') {
       // Verify downloaded file
       try {
         const stat = fs.statSync(session.filePath);
         session.downloadedSize = stat.size;
         session.status = 'complete';
+        recordCloudFile(session);
         logStep('CLOUD', `✓ Complete: ${session.filename} (${formatBytesServer(stat.size)})`);
       } catch {
         session.status = 'failed';
@@ -1208,10 +1400,12 @@ cloudRouter.get('/:id/progress', (req, res) => {
     if (session.status === 'complete') {
       const data = JSON.stringify({
         type: 'complete',
+        id: session.id,
         filename: session.filename,
         bytes: currentSize,
         formattedSize: formatBytesServer(currentSize),
         duration: Date.now() - session.startedAt,
+        fileToken: signCloudFileToken({ id: session.userId, fileId: session.id }),
       });
       res.write(`data: ${data}\n\n`);
       clearInterval(interval);
@@ -1416,45 +1610,226 @@ cloudRouter.get('/list', authRequired, proxyAccessOnly, (req, res) => {
 });
 
 // ================================================================
-// GET /api/cloud/:id/file  — Serve completed cloud download file
-// Auth: owner or admin only
+// GET /api/cloud/files  — List saved cloud files (persisted)
+// Auth: VIP / PRO / Admin. Admin sees all files, others see their own.
 // ================================================================
-cloudRouter.get('/:id/file', authRequired, proxyAccessOnly, (req, res) => {
+cloudRouter.get('/files', authRequired, proxyAccessOnly, (req, res) => {
+  try {
+    const db = getDb();
+    const isAdmin = req.user.role === 'admin';
+    const rows = isAdmin
+      ? db.prepare(`
+          SELECT cf.*, u.username
+          FROM cloud_files cf
+          LEFT JOIN users u ON u.id = cf.user_id
+          ORDER BY cf.created_at DESC, cf.rowid DESC
+          LIMIT 500
+        `).all()
+      : db.prepare(`
+          SELECT cf.*, u.username
+          FROM cloud_files cf
+          LEFT JOIN users u ON u.id = cf.user_id
+          WHERE cf.user_id = ?
+          ORDER BY cf.created_at DESC, cf.rowid DESC
+          LIMIT 500
+        `).all(req.user.id);
+
+    const deleteRow = db.prepare('DELETE FROM cloud_files WHERE id = ?');
+    const files = [];
+    for (const row of rows) {
+      const filePath = path.join(DOWNLOADS_DIR, path.basename(row.stored_name || ''));
+      let stat = null;
+      try { stat = fs.statSync(filePath); } catch { /* missing on disk */ }
+      if (!stat || !stat.isFile()) {
+        // File was removed by the cleanup scheduler or manually
+        try { deleteRow.run(row.id); } catch {}
+        continue;
+      }
+      row.file_size = stat.size;
+      const item = formatCloudFileRow(row);
+      if (isAdmin) {
+        item.userId = row.user_id;
+        item.username = row.username || null;
+      }
+      files.push(item);
+    }
+
+    return res.json({ files, total: files.length });
+  } catch (err) {
+    logger.error(`Cloud files list error: ${err.message}`);
+    return res.status(500).json({ error: 'Failed to list cloud files' });
+  }
+});
+
+// ================================================================
+// PATCH /api/cloud/files/:id  — Rename a saved cloud file
+// Body: { filename: string }
+// ================================================================
+cloudRouter.patch('/files/:id', authRequired, proxyAccessOnly, (req, res) => {
+  const id = req.params.id;
+  const rawName = req.body && req.body.filename;
+
+  if (typeof rawName !== 'string' || !rawName.trim()) {
+    return res.status(400).json({ error: 'filename is required' });
+  }
+  if (/[\\/]/.test(rawName)) {
+    return res.status(400).json({ error: 'Filename must not contain path separators' });
+  }
+  const newName = sanitizeCloudFilename(rawName.trim());
+  if (!newName) {
+    return res.status(400).json({ error: 'Invalid filename' });
+  }
+
+  try {
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM cloud_files WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ error: 'Cloud file not found' });
+    }
+    if (row.user_id !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    db.prepare("UPDATE cloud_files SET filename = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(newName, id);
+
+    // Keep the live in-memory session in sync (so the result card uses the new name)
+    const session = state.cloudSessions.get(id);
+    if (session) session.filename = newName;
+
+    const updated = db.prepare(`
+      SELECT cf.*, u.username
+      FROM cloud_files cf
+      LEFT JOIN users u ON u.id = cf.user_id
+      WHERE cf.id = ?
+    `).get(id);
+
+    logStep('CLOUD', `Renamed: ${row.filename} → ${newName}`);
+    return res.json({ success: true, file: formatCloudFileRow(updated) });
+  } catch (err) {
+    logger.error(`Cloud file rename error: ${err.message}`);
+    return res.status(500).json({ error: 'Failed to rename cloud file' });
+  }
+});
+
+// ================================================================
+// DELETE /api/cloud/files/:id  — Delete a saved cloud file
+// Removes the file from server disk + cloud_files row.
+// ================================================================
+cloudRouter.delete('/files/:id', authRequired, proxyAccessOnly, (req, res) => {
+  const id = req.params.id;
+
+  try {
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM cloud_files WHERE id = ?').get(id);
+    const session = state.cloudSessions.get(id);
+
+    if (!row && !session) {
+      return res.status(404).json({ error: 'Cloud file not found' });
+    }
+
+    const ownerId = row ? row.user_id : session.userId;
+    if (ownerId !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+
+    // Stop an active download if one is still running for this id
+    if (session) {
+      if (session.process && !session.process.killed) {
+        session.status = 'cancelled';
+        session.process.kill('SIGTERM');
+      }
+      const queueIdx = state.downloadQueue.indexOf(id);
+      if (queueIdx !== -1) state.downloadQueue.splice(queueIdx, 1);
+    }
+
+    const storedName = row
+      ? path.basename(row.stored_name || '')
+      : path.basename(session.storedName || session.filePath || session.filename || '');
+    const filePath = storedName ? path.join(DOWNLOADS_DIR, storedName) : null;
+
+    if (filePath) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch (err) {
+        logger.error(`Failed to delete cloud file ${storedName}: ${err.message}`);
+        return res.status(500).json({ error: 'Failed to delete file from server' });
+      }
+    }
+
+    try { db.prepare('DELETE FROM cloud_files WHERE id = ?').run(id); } catch {}
+    state.cloudSessions.delete(id);
+
+    logStep('CLOUD', `✕ Deleted: ${row ? row.filename : storedName}`);
+    return res.json({ success: true, id });
+  } catch (err) {
+    logger.error(`Cloud file delete error: ${err.message}`);
+    return res.status(500).json({ error: 'Failed to delete cloud file' });
+  }
+});
+
+// ================================================================
+// GET /api/cloud/:id/file  — Serve completed cloud download file
+// Auth: owner or admin only (Bearer / ?token= / ?ftoken= / API key)
+// Works for live sessions AND persisted cloud_files rows (after restart).
+// ================================================================
+cloudRouter.get('/:id/file', cloudFileAuth, proxyAccessOnly, (req, res) => {
   const sessionId = req.params.id;
   const session = state.cloudSessions.get(sessionId);
 
-  if (!session) {
-    return res.status(404).json({ error: 'Session not found or expired' });
-  }
+  let filePath = null;
+  let filename = null;
 
-  // Only owner or admin
-  if (session.userId !== req.user.id && req.user.role !== 'admin') {
-    return res.status(403).json({ error: 'Access denied' });
-  }
-
-  if (session.status !== 'complete') {
-    return res.status(400).json({ error: 'Download is not complete yet', status: session.status });
+  if (session) {
+    // Only owner or admin
+    if (session.userId !== req.user.id && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    if (session.status !== 'complete') {
+      return res.status(400).json({ error: 'Download is not complete yet', status: session.status });
+    }
+    filePath = session.filePath;
+    filename = session.filename;
+  } else {
+    // Fall back to the persisted cloud_files row
+    try {
+      const db = getDb();
+      const row = db.prepare('SELECT * FROM cloud_files WHERE id = ?').get(sessionId);
+      if (!row) {
+        return res.status(404).json({ error: 'File not found or expired' });
+      }
+      if (row.user_id !== req.user.id && req.user.role !== 'admin') {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      filePath = path.join(DOWNLOADS_DIR, path.basename(row.stored_name || ''));
+      filename = row.filename;
+    } catch (err) {
+      logger.error(`Cloud file lookup error: ${err.message}`);
+      return res.status(500).json({ error: 'Failed to load file' });
+    }
   }
 
   // Check file exists
-  if (!fs.existsSync(session.filePath)) {
+  if (!filePath || !fs.existsSync(filePath)) {
+    // Remove a stale DB row so the list doesn't show a dead entry
+    try { getDb().prepare('DELETE FROM cloud_files WHERE id = ?').run(sessionId); } catch {}
     return res.status(404).json({ error: 'File has been cleaned up. Please download again.' });
   }
 
   // Stream the file with proper headers.
   // Supports HTTP Range (seeking in the built-in player) and ?inline=1 for
   // whitelisted media extensions (served with a safe video/audio MIME type).
-  const stat = fs.statSync(session.filePath);
-  const media = getMediaType(session.filename);
+  const stat = fs.statSync(filePath);
+  const media = getMediaType(filename);
   const inlineMedia = !!media && req.query.inline === '1';
 
   res.setHeader('Accept-Ranges', 'bytes');
   if (inlineMedia) {
     res.setHeader('Content-Type', media.mime);
-    res.setHeader('Content-Disposition', buildInlineDisposition(session.filename));
+    res.setHeader('Content-Disposition', buildInlineDisposition(filename));
   } else {
-    const safeName = session.filename.replace(/[^\x20-\x7E]/g, '_');
-    const encodedName = encodeURIComponent(session.filename).replace(/'/g, '%27');
+    const safeName = filename.replace(/[^\x20-\x7E]/g, '_');
+    const encodedName = encodeURIComponent(filename).replace(/'/g, '%27');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}"; filename*=UTF-8''${encodedName}`);
     res.setHeader('Content-Type', 'application/octet-stream');
   }
@@ -1480,7 +1855,7 @@ cloudRouter.get('/:id/file', authRequired, proxyAccessOnly, (req, res) => {
     res.setHeader('Content-Length', stat.size.toString());
   }
 
-  const stream = fs.createReadStream(session.filePath, streamOpts);
+  const stream = fs.createReadStream(filePath, streamOpts);
   stream.pipe(res);
 
   // Stop reading if the client disconnects (seek / close player)
