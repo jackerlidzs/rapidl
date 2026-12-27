@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS cloud_files (
   stored_name TEXT NOT NULL,                 -- actual file name in DOWNLOAD_DIR
   file_size   INTEGER DEFAULT 0,
   source_url  TEXT,
+  history_id  INTEGER,                       -- usage_log row required for this file to appear on Home
   created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

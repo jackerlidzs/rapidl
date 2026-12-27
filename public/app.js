@@ -366,13 +366,12 @@ function applyLoggedInUI() {
   // Inspect button for admin
   document.getElementById('inspectBtn').style.display = currentUser.role === 'admin' ? '' : 'none';
 
-  // Show history
-  document.getElementById('historyCard').style.display = '';
+  // History and Cloud Files stay hidden by default; each section is only
+  // revealed after it has data (see loadHistory / loadCloudFiles).
   loadHistory();
 
   // Cloud files section (VIP / PRO / Admin)
   if (canUseCloud()) {
-    document.getElementById('cloudFilesCard').style.display = '';
     loadCloudFiles();
   } else {
     document.getElementById('cloudFilesCard').style.display = 'none';
@@ -2406,17 +2405,25 @@ async function handleInspect() {
 // HISTORY
 // ══════════════════════════════════════
 async function loadHistory() {
+  const card = document.getElementById('historyCard');
   try {
     const el = document.getElementById('historyContainer');
     el.innerHTML = '<div class="skeleton" style="height:40px;margin:8px 0"></div><div class="skeleton" style="height:40px;margin:8px 0"></div>';
     const data = await api('GET', '/api/links/history');
-    if (!data || !data.history) return;
+    if (!data || !data.history) {
+      if (card) card.style.display = 'none';
+      return;
+    }
 
     document.getElementById('histCount').textContent = data.history.length;
     if (data.history.length === 0) {
-      el.innerHTML = '<div class="empty-state"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg><p>No link history yet</p><small>Generated links will appear here</small></div>';
+      // Nothing to show: keep the History section hidden instead of showing
+      // an empty-state box on Home.
+      if (card) card.style.display = 'none';
+      el.innerHTML = '';
       return;
     }
+    if (card) card.style.display = '';
     el.innerHTML = data.history.map(h => `
       <div class="h-item">
         <div class="left">
@@ -2425,7 +2432,9 @@ async function loadHistory() {
         </div>
         <span class="ftime">${new Date(h.created_at).toLocaleString()}</span>
       </div>`).join('');
-  } catch {}
+  } catch {
+    if (card) card.style.display = 'none';
+  }
 }
 
 async function clearHistory() {
@@ -2438,6 +2447,8 @@ async function clearHistory() {
     }
     toast('success', `Cleared ${data.deleted ?? 0} entries`);
     await loadHistory();
+    // Cloud files only appear while their history exists, so refresh them too.
+    if (canUseCloud()) await loadCloudFiles();
   } catch (err) {
     toast('error', 'Failed to clear history: ' + err.message);
   }
@@ -2562,9 +2573,9 @@ async function loadCloudFiles() {
     card.style.display = 'none';
     return;
   }
-  card.style.display = '';
 
   const container = document.getElementById('cloudFilesContainer');
+  const countEl = document.getElementById('cloudFileCount');
   if (container && !container.innerHTML) {
     container.innerHTML = '<div class="skeleton" style="height:42px;margin:8px 0"></div><div class="skeleton" style="height:42px;margin:8px 0"></div>';
   }
@@ -2572,13 +2583,23 @@ async function loadCloudFiles() {
   try {
     const data = await api('GET', '/api/cloud/files');
     if (!data || data.error) {
-      if (container) container.innerHTML = `<div class="empty-state"><p>${escHtml((data && data.error) || 'Failed to load cloud files')}</p></div>`;
+      // Keep the section hidden by default when there is nothing to list.
+      card.style.display = 'none';
+      if (container) container.innerHTML = '';
       return;
     }
     _cloudFiles = data.files || [];
+    if (_cloudFiles.length === 0) {
+      if (countEl) countEl.textContent = '0';
+      if (container) container.innerHTML = '';
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = '';
     renderCloudFiles();
   } catch (err) {
-    if (container) container.innerHTML = `<div class="empty-state"><p>Failed to load cloud files</p><small>${escHtml(err.message || '')}</small></div>`;
+    card.style.display = 'none';
+    if (container) container.innerHTML = '';
   }
 }
 

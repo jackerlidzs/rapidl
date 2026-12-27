@@ -281,23 +281,55 @@ function recordCloudFile(session) {
   try {
     const db = getDb();
     const storedName = session.storedName || path.basename(session.filePath || session.filename);
-    db.prepare(`
-      INSERT INTO cloud_files (id, user_id, filename, stored_name, file_size, source_url, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
-      ON CONFLICT(id) DO UPDATE SET
-        filename = excluded.filename,
-        stored_name = excluded.stored_name,
-        file_size = excluded.file_size,
-        source_url = excluded.source_url,
-        updated_at = datetime('now')
-    `).run(
-      session.id,
-      session.userId,
-      session.filename,
-      storedName,
-      session.downloadedSize || 0,
-      session.url || null
-    );
+
+    const save = db.transaction(() => {
+      // A cloud file is only listed on Home while its link history exists.
+      // Reuse the history row created when the link was generated, or create
+      // one when the download was started directly (e.g. via the API).
+      const existingHistory = db.prepare(`
+        SELECT id FROM usage_log
+        WHERE user_id = ? AND LOWER(filename) = LOWER(?)
+        ORDER BY id DESC LIMIT 1
+      `).get(session.userId, session.filename);
+
+      let historyId;
+      if (existingHistory) {
+        historyId = existingHistory.id;
+      } else {
+        const info = db.prepare(`
+          INSERT INTO usage_log (user_id, url, filename, file_size, status)
+          VALUES (?, ?, ?, ?, 'success')
+        `).run(
+          session.userId,
+          session.url || '',
+          session.filename,
+          session.downloadedSize || 0
+        );
+        historyId = Number(info.lastInsertRowid);
+      }
+
+      db.prepare(`
+        INSERT INTO cloud_files (id, user_id, filename, stored_name, file_size, source_url, history_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+        ON CONFLICT(id) DO UPDATE SET
+          filename = excluded.filename,
+          stored_name = excluded.stored_name,
+          file_size = excluded.file_size,
+          source_url = excluded.source_url,
+          history_id = excluded.history_id,
+          updated_at = datetime('now')
+      `).run(
+        session.id,
+        session.userId,
+        session.filename,
+        storedName,
+        session.downloadedSize || 0,
+        session.url || null,
+        historyId
+      );
+    });
+
+    save();
   } catch (err) {
     logger.error(`Failed to record cloud file ${session.id}: ${err.message}`);
   }
@@ -1618,11 +1650,18 @@ cloudRouter.get('/files', authRequired, proxyAccessOnly, (req, res) => {
   try {
     const db = getDb();
     const isAdmin = req.user.role === 'admin';
+    // Only list cloud files that still have their link history row; files
+    // without history stay hidden on Home.
+    const historyExists = `EXISTS (
+      SELECT 1 FROM usage_log ul
+      WHERE ul.id = cf.history_id AND ul.user_id = cf.user_id
+    )`;
     const rows = isAdmin
       ? db.prepare(`
           SELECT cf.*, u.username
           FROM cloud_files cf
           LEFT JOIN users u ON u.id = cf.user_id
+          WHERE ${historyExists}
           ORDER BY cf.created_at DESC, cf.rowid DESC
           LIMIT 500
         `).all()
@@ -1630,7 +1669,7 @@ cloudRouter.get('/files', authRequired, proxyAccessOnly, (req, res) => {
           SELECT cf.*, u.username
           FROM cloud_files cf
           LEFT JOIN users u ON u.id = cf.user_id
-          WHERE cf.user_id = ?
+          WHERE cf.user_id = ? AND ${historyExists}
           ORDER BY cf.created_at DESC, cf.rowid DESC
           LIMIT 500
         `).all(req.user.id);
@@ -1693,6 +1732,13 @@ cloudRouter.patch('/files/:id', authRequired, proxyAccessOnly, (req, res) => {
 
     db.prepare("UPDATE cloud_files SET filename = ?, updated_at = datetime('now') WHERE id = ?")
       .run(newName, id);
+
+    // Keep the linked history entry in sync so the renamed file still matches
+    // its history on Home (and does not affect other files with the old name).
+    if (row.history_id) {
+      db.prepare('UPDATE usage_log SET filename = ? WHERE id = ? AND user_id = ?')
+        .run(newName, row.history_id, row.user_id);
+    }
 
     // Keep the live in-memory session in sync (so the result card uses the new name)
     const session = state.cloudSessions.get(id);

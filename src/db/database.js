@@ -54,6 +54,9 @@ function initDatabase() {
   // Migrate users table — add columns to existing DBs
   migrateUsersTable();
 
+  // Migrate cloud_files table — link saved files to their link history
+  migrateCloudFilesTable();
+
   // Seed admin user if not exists
   seedAdmin();
 
@@ -80,6 +83,36 @@ function migrateUsersTable() {
       // SQLite throws "duplicate column name" if already added — safe to ignore
       if (!/duplicate column/i.test(err.message)) throw err;
     }
+  }
+}
+
+/**
+ * Add the history link column to cloud_files on existing databases.
+ * A saved cloud file is only listed on Home while the usage_log row it points
+ * to still exists (i.e. the file has link history and history was not cleared).
+ */
+function migrateCloudFilesTable() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(cloud_files)').all().map(c => c.name);
+    if (cols.includes('history_id')) return;
+
+    db.exec('ALTER TABLE cloud_files ADD COLUMN history_id INTEGER');
+
+    // One-time backfill: link existing cloud files to the newest matching
+    // history row, so files that already have history stay visible while
+    // files without history stay hidden.
+    db.exec(`
+      UPDATE cloud_files
+      SET history_id = (
+        SELECT ul.id FROM usage_log ul
+        WHERE ul.user_id = cloud_files.user_id
+          AND LOWER(ul.filename) = LOWER(cloud_files.filename)
+        ORDER BY ul.id DESC LIMIT 1
+      )
+      WHERE history_id IS NULL
+    `);
+  } catch (err) {
+    if (!/duplicate column/i.test(err.message)) throw err;
   }
 }
 
