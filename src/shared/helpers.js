@@ -31,16 +31,19 @@ function formatBytesServer(bytes) {
 /**
  * Execute curl-impersonate with the configured impersonation target (chrome145 by default)
  * @param {string[]} args - curl arguments
- * @returns {Promise<{stdout: string, stderr: string}>}
+ * @param {{ timeout?: number }} [options] - Optional execFile timeout in milliseconds
+ * @returns {Promise<{stdout: string, stderr: string, exitCode: number|null, signal: string|null, timedOut: boolean, error: string|null}>}
  */
-function curlImpersonate(args) {
+function curlImpersonate(args, options = {}) {
+  const timeout = Number(options.timeout) > 0 ? Number(options.timeout) : 120000;
+
   return new Promise((resolve, reject) => {
     execFile(
       CURL_PATH,
       ['--impersonate', IMPERSONATE_TARGET, '--compressed', ...getProxyArgs(), ...args],
       {
         maxBuffer: 50 * 1024 * 1024,
-        timeout: 120000,
+        timeout,
         windowsHide: true,
       },
       (err, stdout, stderr) => {
@@ -48,7 +51,33 @@ function curlImpersonate(args) {
           err.message = describeCurlError(err, stderr);
           return reject(err);
         }
-        resolve({ stdout, stderr });
+
+        // Resolve even when curl exited with an error but produced partial
+        // output, so callers can tell a truncated page from a complete one and
+        // retry instead of treating it as a valid response.
+        const exitCode = err
+          ? (typeof err.code === 'number' ? err.code : null)
+          : 0;
+        const timedOut = !!err && (
+          err.killed === true ||
+          err.code === 28 ||
+          err.code === 'ETIMEDOUT' ||
+          err.signal === 'SIGTERM'
+        );
+        const error = err
+          ? (timedOut
+              ? `curl-impersonate timed out after ${Math.round(timeout / 1000)}s`
+              : describeCurlError(err, stderr))
+          : null;
+
+        resolve({
+          stdout,
+          stderr,
+          exitCode,
+          signal: err ? (err.signal || null) : null,
+          timedOut,
+          error,
+        });
       }
     );
   });

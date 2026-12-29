@@ -74,6 +74,15 @@ const MOBILISM_DL_BASES = [...new Set([
 ].filter(Boolean))];
 const MOBILISM_DL_BASE = MOBILISM_DL_BASES[0];
 
+// First-time link generation on Mobilism can take longer than a minute while
+// it fetches the file from Rapidgator. The old 60s limit cut the HTML mid-page,
+// which looked like "tried all passwords"; a retry then succeeded instantly
+// because Mobilism had cached the result.
+const MOBILISM_TIMEOUT_SECONDS = Math.max(1, parseInt(process.env.MOBILISM_TIMEOUT_SECONDS || '120', 10) || 120);
+const MOBILISM_MAX_ATTEMPTS = Math.max(1, parseInt(process.env.MOBILISM_MAX_ATTEMPTS || '2', 10) || 2);
+const MOBILISM_RETRY_DELAY_MS = Math.max(0, parseInt(process.env.MOBILISM_RETRY_DELAY_MS || '1500', 10) || 0);
+const MOBILISM_EXEC_TIMEOUT_MS = (MOBILISM_TIMEOUT_SECONDS + 20) * 1000;
+
 // ─── Wait time per role (countdown before download, in seconds) ───
 const WAIT_TIMES = {
   guest:   30,
@@ -92,6 +101,31 @@ const WAIT_TIMES = {
  * @returns {Promise<{ success: boolean, directUrl?: string, filename?: string, fileSize?: string, error?: string }>}
  */
 async function generateLinkViaMobilism(rapidgatorUrl, account) {
+  let lastResult = null;
+
+  for (let attempt = 1; attempt <= MOBILISM_MAX_ATTEMPTS; attempt++) {
+    const result = await generateLinkViaMobilismOnce(rapidgatorUrl, account);
+    if (result.success) return result;
+
+    lastResult = result;
+    const retryable = result.isTransient === true && !result.isCloudflare;
+    if (!retryable || attempt >= MOBILISM_MAX_ATTEMPTS) return result;
+
+    logStep('LINKS', `Retrying Mobilism get-link (${attempt + 1}/${MOBILISM_MAX_ATTEMPTS}): ${result.error}`);
+    await new Promise(r => setTimeout(r, MOBILISM_RETRY_DELAY_MS));
+  }
+
+  return lastResult || { success: false, error: 'Link generation failed' };
+}
+
+/**
+ * Single pass of link generation via Mobilism (all hosts/url variants/passwords).
+ *
+ * @param {string} rapidgatorUrl - Rapidgator file URL
+ * @param {{ username: string, password: string }} account - Provider account
+ * @returns {Promise<{ success: boolean, directUrl?: string, filename?: string, fileSize?: string, error?: string, isCloudflare?: boolean, isUpstream?: boolean, isTransient?: boolean }>}
+ */
+async function generateLinkViaMobilismOnce(rapidgatorUrl, account) {
   // ── Normalize URL: strip trailing # (corrupts query string) ──
   let cleanUrl = rapidgatorUrl.replace(/#.*$/, '');
 
@@ -117,6 +151,7 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
   let lastError = null;
   let lastShortResponse = null;
   let curlSpawnFailed = false;
+  let transientFailure = false;
 
   outer:
   for (const dlBase of MOBILISM_DL_BASES) {
@@ -132,7 +167,7 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
           const args = [
             '-s', '--compressed', '-L',
             '--connect-timeout', '15',
-            '--max-time', '60',
+            '--max-time', String(MOBILISM_TIMEOUT_SECONDS),
             '-X', 'POST',
             '-H', 'Content-Type: application/x-www-form-urlencoded',
             '-H', `Origin: ${dlOrigin}`,
@@ -146,11 +181,20 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
 
           args.push(mobilismUrl);
 
-          const { stdout, stderr } = await curlImpersonate(args);
+          const {
+            stdout, stderr, timedOut, error: curlError,
+          } = await curlImpersonate(args, { timeout: MOBILISM_EXEC_TIMEOUT_MS });
 
           if (!stdout || stdout.length < 100) {
-            lastShortResponse = `short response (${stdout ? stdout.length : 0} bytes)${stderr ? `: ${stderr.trim().substring(0, 150)}` : ''}`;
+            const reason = timedOut
+              ? `timed out after ${MOBILISM_TIMEOUT_SECONDS}s`
+              : (curlError || (stderr ? stderr.trim().substring(0, 150) : ''));
+            lastShortResponse = `short response (${stdout ? stdout.length : 0} bytes)${reason ? `: ${reason}` : ''}`;
             logStep('LINKS', `Empty/short Mobilism response (${stdout ? stdout.length : 0} bytes, pw: ${pwLabel}, host: ${dlOrigin}), trying next`);
+            if (timedOut || curlError) {
+              transientFailure = true;
+              break outer;
+            }
             continue; // Try next password
           }
 
@@ -193,8 +237,9 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
           if (isUpstreamError) {
             logStep('LINKS', `⚠️ Mobilism upstream error (pw: ${pwLabel}, url: ${urlVariant}): RG temporarily not available`);
             upstreamError = true;
-            // Don't try other passwords — auth worked, issue is upstream
-            break;
+            transientFailure = true;
+            // Auth worked, issue is upstream — stop and let the retry wrapper try again.
+            break outer;
           }
 
           // Account expired error
@@ -231,12 +276,29 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
           }
 
           // No valid download link found (but no error either — might be processing page)
-          logStep('LINKS', `No download link in response (${stdout.length} bytes, pw: ${pwLabel}, host: ${dlOrigin}), trying next`);
+          if (timedOut || curlError) {
+            transientFailure = true;
+            const reason = timedOut
+              ? `curl timed out after ${MOBILISM_TIMEOUT_SECONDS}s`
+              : curlError;
+            logStep('LINKS', `Incomplete Mobilism response (${stdout.length} bytes, pw: ${pwLabel}, host: ${dlOrigin}): ${reason}`);
+          } else {
+            logStep('LINKS', `No download link in response (${stdout.length} bytes, pw: ${pwLabel}, host: ${dlOrigin}), trying next`);
+          }
+          // Reaching Mobilism without an auth error means trying another
+          // password/domain won't help; retry the same request instead.
+          transientFailure = true;
+          break outer;
 
         } catch (err) {
           lastError = err.message;
-          if (isCurlSpawnError(err)) curlSpawnFailed = true;
+          if (isCurlSpawnError(err)) {
+            curlSpawnFailed = true;
+            break outer;
+          }
+          transientFailure = true;
           logStep('LINKS', `Error with password ${pass === 'mobilism0000' ? 'mobilism0000' : 'account_pw'}: ${err.message}`);
+          break outer;
         }
       }
     }
@@ -266,6 +328,7 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
       success: false,
       error: 'Mobilism upstream: RG temporarily not available (auth OK but downloader cannot reach Rapidgator)',
       isUpstream: true,
+      isTransient: true,
     };
   }
 
@@ -273,6 +336,7 @@ async function generateLinkViaMobilism(rapidgatorUrl, account) {
   return {
     success: false,
     error: `Mobilism auth failed or no download link found (tried all passwords)${details ? ` — last error: ${details}` : ''}`,
+    isTransient: transientFailure,
   };
 }
 
@@ -1095,3 +1159,6 @@ router.post('/claim', (req, res) => {
 });
 
 module.exports = router;
+// Exposed for the link-retry regression test.
+module.exports._generateLinkViaMobilism = generateLinkViaMobilism;
+module.exports._MOBILISM_DL_BASES = MOBILISM_DL_BASES;
